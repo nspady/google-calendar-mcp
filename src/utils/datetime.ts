@@ -40,7 +40,19 @@ export function usesFallbackTimeZone(input: string | undefined): boolean {
  * @returns True if timezone is included, false if timezone-naive
  */
 export function hasTimezoneInDatetime(datetime: string): boolean {
-    return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(Z|[+-]\d{2}:\d{2})$/.test(datetime);
+    return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(datetime);
+}
+
+/**
+ * Removes a fractional-seconds component from the time portion of an ISO 8601
+ * string, leaving the trailing 'Z' or numeric offset (or the string end for a
+ * timezone-naive value) intact. Values without fractional seconds are returned
+ * unchanged. Google Calendar's RFC3339 bounds are whole-second, so this keeps a
+ * model- or runtime-produced timestamp from failing validation or producing a
+ * malformed offset.
+ */
+export function truncateFractionalSeconds(datetime: string): string {
+    return datetime.replace(/\.\d+(?=(?:Z|[+-]\d{2}:\d{2})?$)/, '');
 }
 
 /**
@@ -55,9 +67,14 @@ export function hasTimezoneInDatetime(datetime: string): boolean {
  * @returns RFC3339 formatted datetime string in UTC
  */
 export function convertToRFC3339(datetime: string, fallbackTimezone: string): string {
-    if (hasTimezoneInDatetime(datetime)) {
+    // Normalize fractional seconds to whole-second RFC3339 before branching so a
+    // value like '2024-01-01T10:00:00.000Z' is treated as timezone-aware and the
+    // naive parse below sees whole-second components.
+    const wholeSeconds = truncateFractionalSeconds(datetime);
+
+    if (hasTimezoneInDatetime(wholeSeconds)) {
         // Already has timezone, use as-is
-        return datetime;
+        return wholeSeconds;
     } else {
         // Timezone-naive, interpret as local time in fallbackTimezone and convert to UTC.
         // An unresolvable zone would shift the time silently, so fail instead.
@@ -66,24 +83,24 @@ export function convertToRFC3339(datetime: string, fallbackTimezone: string): st
         }
         try {
             // Parse the datetime components
-            const match = datetime.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})$/);
+            const match = wholeSeconds.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})$/);
             if (!match) {
                 throw new Error('Invalid datetime format');
             }
-            
+
             const [, year, month, day, hour, minute, second] = match.map(Number);
-            
+
             // Create a temporary date in UTC to get the baseline
             const utcDate = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
-            
+
             // Find what UTC time corresponds to the desired local time in the target timezone
             // We do this by binary search approach or by using the timezone offset
             const targetDate = convertLocalTimeToUTC(year, month - 1, day, hour, minute, second, fallbackTimezone);
-            
+
             return targetDate.toISOString().replace(/\.000Z$/, 'Z');
         } catch (error) {
             // Fallback for datetimes that don't match the expected format: append Z for UTC
-            return datetime + 'Z';
+            return wholeSeconds + 'Z';
         }
     }
 }

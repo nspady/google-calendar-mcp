@@ -13,6 +13,17 @@ describe('Datetime Utilities', () => {
       expect(hasTimezoneInDatetime('2024-01-01T10:00:00')).toBe(false);
       expect(hasTimezoneInDatetime('2024-01-01 10:00:00')).toBe(false);
     });
+
+    it('should return true for timezone-aware datetimes with fractional seconds', () => {
+      expect(hasTimezoneInDatetime('2024-01-01T10:00:00.000Z')).toBe(true);
+      expect(hasTimezoneInDatetime('2024-01-01T10:00:00.123+05:00')).toBe(true);
+      expect(hasTimezoneInDatetime('2024-01-01T10:00:00.5-08:00')).toBe(true);
+    });
+
+    it('should return false for timezone-naive datetimes with fractional seconds', () => {
+      expect(hasTimezoneInDatetime('2024-01-01T10:00:00.000')).toBe(false);
+      expect(hasTimezoneInDatetime('2024-01-01T10:00:00.123456')).toBe(false);
+    });
   });
 
   describe('convertToRFC3339', () => {
@@ -42,6 +53,8 @@ describe('Datetime Utilities', () => {
       expect(usesFallbackTimeZone('2024-01-01')).toBe(false);
       expect(usesFallbackTimeZone('2024-01-01T10:00:00Z')).toBe(false);
       expect(usesFallbackTimeZone('2024-01-01T10:00:00-05:00')).toBe(false);
+      expect(usesFallbackTimeZone('2024-01-01T10:00:00.000Z')).toBe(false);
+      expect(usesFallbackTimeZone('2024-01-01T10:00:00.123')).toBe(true);
       expect(usesFallbackTimeZone('{"dateTime": "2024-01-01T10:00:00", "timeZone": "Asia/Tokyo"}')).toBe(false);
       expect(usesFallbackTimeZone('{"date": "2024-01-01"}')).toBe(false);
     });
@@ -53,6 +66,18 @@ describe('Datetime Utilities', () => {
 
     it('should still use an embedded offset when the fallback timezone is invalid', () => {
       expect(convertToRFC3339('2024-01-01T10:00:00Z', 'Invalid/Timezone')).toBe('2024-01-01T10:00:00Z');
+    });
+
+    it('should normalize a timezone-aware datetime with fractional seconds to whole seconds', () => {
+      expect(convertToRFC3339('2024-01-01T10:00:00.000Z', 'America/Los_Angeles')).toBe('2024-01-01T10:00:00Z');
+      expect(convertToRFC3339('2024-01-01T10:00:00.123Z', 'America/Los_Angeles')).toBe('2024-01-01T10:00:00Z');
+      expect(convertToRFC3339('2024-01-01T10:00:00.999+05:00', 'UTC')).toBe('2024-01-01T10:00:00+05:00');
+    });
+
+    it('should convert a timezone-naive datetime with fractional seconds using the fallback timezone', () => {
+      const result = convertToRFC3339('2024-06-15T14:30:00.000', 'UTC');
+      expect(result).toMatch(/^2024-06-15T\d{2}:\d{2}:\d{2}Z$/);
+      expect(result).not.toContain('.');
     });
   });
 
