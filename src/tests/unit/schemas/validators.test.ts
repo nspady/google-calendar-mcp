@@ -13,6 +13,39 @@ function getFutureDateString(daysFromNow: number = 365): string {
   return futureDate.toISOString().split('.')[0];
 }
 
+describe('ListEventsArgumentsSchema time window validation', () => {
+  it('should accept whole-second and fractional-second timeMin/timeMax', () => {
+    const whole = ListEventsArgumentsSchema.parse({
+      calendarId: 'primary',
+      timeMin: '2026-12-09T00:00:00Z',
+      timeMax: '2026-12-10T00:00:00Z',
+    });
+    expect(whole.timeMin).toBe('2026-12-09T00:00:00Z');
+
+    const fractional = ListEventsArgumentsSchema.parse({
+      calendarId: 'primary',
+      timeMin: '2026-12-09T00:00:00.000Z',
+      timeMax: '2026-12-10T00:00:00.000Z',
+    });
+    expect(fractional.timeMin).toBe('2026-12-09T00:00:00.000Z');
+  });
+
+  it('should still reject structurally invalid time values', () => {
+    expect(() => ListEventsArgumentsSchema.parse({
+      calendarId: 'primary',
+      timeMin: '2026-12-09', // date-only is not a valid time window bound
+    })).toThrow();
+    expect(() => ListEventsArgumentsSchema.parse({
+      calendarId: 'primary',
+      timeMin: '2026-12-09T10:00Z', // missing seconds
+    })).toThrow();
+    expect(() => ListEventsArgumentsSchema.parse({
+      calendarId: 'primary',
+      timeMin: 'not-a-date',
+    })).toThrow();
+  });
+});
+
 describe('UpdateEventArgumentsSchema with Recurring Event Support', () => {
   describe('Basic Validation', () => {
     it('should validate basic required fields', () => {
