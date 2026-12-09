@@ -34,9 +34,11 @@ const ianaTimeZone = () => z.string().refine(
   INVALID_TIME_ZONE_MESSAGE
 );
 
-// ISO 8601 datetime regex patterns
-const ISO_DATETIME_WITH_TZ = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(Z|[+-]\d{2}:\d{2})$/;
-const ISO_DATETIME_WITHOUT_TZ = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/;
+// ISO 8601 datetime regex patterns. Fractional seconds are accepted so that
+// values produced by JS Date.toISOString() or models are not rejected outright;
+// the API boundary normalizes them to whole-second RFC3339.
+const ISO_DATETIME_WITH_TZ = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
+const ISO_DATETIME_WITHOUT_TZ = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/;
 const ISO_DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
 // Validation functions
