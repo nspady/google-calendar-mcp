@@ -5,8 +5,8 @@ import { calendar_v3, google } from "googleapis";
 import { getCredentialsProjectId } from "../../auth/utils.js";
 import { CalendarRegistry } from "../../services/CalendarRegistry.js";
 import { validateAccountId } from "../../auth/paths.js";
+import { getDefaultTimeZone } from "../../config/AppConfig.js";
 import { convertToRFC3339 } from "../../utils/datetime.js";
-import { isCalendarNotAccessibleError } from "../../utils/google-api-errors.js";
 
 
 export abstract class BaseToolHandler<TArgs = any> {
@@ -345,7 +345,7 @@ export abstract class BaseToolHandler<TArgs = any> {
     }
 
     protected handleGoogleApiError(error: unknown): never {
-        // Already translated (e.g. by getCalendarTimezone); don't wrap it a second time
+        // Already translated (e.g. by a caller that caught an McpError); don't wrap it a second time
         if (error instanceof McpError) {
             throw error;
         }
@@ -517,39 +517,98 @@ Original error: ${errorMessage}`
     }
 
     /**
-     * Gets the default timezone for a calendar, falling back to UTC if not available.
+     * Gets the default timezone for a calendar.
      *
-     * A calendar with no timeZone field, or one missing from the account's calendar list
-     * (403/404, e.g. a calendar shared by ID), falls back to UTC. Other failures (timeouts,
-     * rate limits, 5xx) also fall back on read paths, with a stderr warning, but throw on
-     * write paths so an event is never written at a silently shifted time.
+     * Resolution order:
+     * 1. The calendar's own entry in the account's calendar list (calendarList.get).
+     * 2. Calendar metadata (calendars.get), which can succeed for shared or
+     *    service-account calendars that are not in the caller's list.
+     * 3. GOOGLE_CALENDAR_MCP_DEFAULT_TIMEZONE, when it names a valid IANA zone.
+     * 4. The host system's IANA timezone.
+     * 5. 'UTC'.
+     *
+     * Callers that have an explicit timeZone from the user must prefer it; this
+     * chain only supplies the default when the calendar itself does not provide one.
      * @param client OAuth2Client
      * @param calendarId Calendar ID
-     * @param operation 'write' when the result determines a stored event time
      * @returns Timezone string (IANA format)
      */
-    protected async getCalendarTimezone(
+    protected async getCalendarTimezone(client: OAuth2Client, calendarId: string): Promise<string> {
+        const failures: string[] = [];
+
+        const listedZone = await this.fetchTimeZoneFromCalendarList(client, calendarId, failures);
+        if (listedZone) return listedZone;
+
+        const metadataZone = await this.fetchTimeZoneFromCalendarMetadata(client, calendarId, failures);
+        if (metadataZone) return metadataZone;
+
+        const fallback = getDefaultTimeZone() ?? this.getSystemTimeZone();
+        if (failures.length > 0) {
+            const reason = failures.join('; ');
+            process.stderr.write(`Could not read time zone for calendar "${calendarId}" (${reason}); using ${fallback}\n`);
+        }
+        return fallback;
+    }
+
+    /**
+     * The calendar's timeZone from its calendar-list entry, or undefined when the
+     * entry is missing, inaccessible, or carries no usable zone (empty or 'UTC', as
+     * shared and service-account calendars often do). Failures are recorded in
+     * `failures` instead of thrown so the caller can keep falling back.
+     */
+    private async fetchTimeZoneFromCalendarList(
         client: OAuth2Client,
         calendarId: string,
-        operation: 'read' | 'write' = 'read'
-    ): Promise<string> {
+        failures: string[]
+    ): Promise<string | undefined> {
         try {
             const calendar = this.getCalendar(client);
             const response = await calendar.calendarList.get({ calendarId });
-            return response.data?.timeZone || 'UTC';
+            const timeZone = response.data?.timeZone;
+            return timeZone && timeZone !== 'UTC' ? timeZone : undefined;
         } catch (error) {
-            if (operation === 'write' && !isCalendarNotAccessibleError(error)) {
-                this.handleGoogleApiError(error);
-            }
-            const reason = error instanceof Error ? error.message : String(error);
-            process.stderr.write(`Could not read time zone for calendar "${calendarId}" (${reason}); using UTC\n`);
+            failures.push(error instanceof Error ? error.message : String(error));
+            return undefined;
+        }
+    }
+
+    /**
+     * The calendar's timeZone from calendars.get, which can succeed for calendars the
+     * account cannot list. Same no-usable-zone rules as fetchTimeZoneFromCalendarList.
+     */
+    private async fetchTimeZoneFromCalendarMetadata(
+        client: OAuth2Client,
+        calendarId: string,
+        failures: string[]
+    ): Promise<string | undefined> {
+        try {
+            const calendar = this.getCalendar(client);
+            if (!calendar.calendars?.get) return undefined;
+            const response = await calendar.calendars.get({ calendarId });
+            const timeZone = response.data?.timeZone;
+            return timeZone && timeZone !== 'UTC' ? timeZone : undefined;
+        } catch (error) {
+            failures.push(error instanceof Error ? error.message : String(error));
+            return undefined;
+        }
+    }
+
+    /**
+     * The host system's IANA timezone, used when neither the calendar nor the
+     * environment provides one. Falls back to 'UTC' when it cannot be determined.
+     */
+    protected getSystemTimeZone(): string {
+        try {
+            return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+        } catch {
             return 'UTC';
         }
     }
 
     /**
      * Normalizes time range parameters to RFC3339 format for Google Calendar API.
-     * Determines timezone with precedence: explicit timeZone > calendar's default > UTC.
+     * Determines timezone with precedence: explicit timeZone > the calendar's resolved
+     * timezone (see getCalendarTimezone).
      *
      * @param client OAuth2Client
      * @param calendarId Calendar ID (used to get default timezone if needed)
