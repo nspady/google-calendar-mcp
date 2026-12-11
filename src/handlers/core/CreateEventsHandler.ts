@@ -3,8 +3,9 @@ import { OAuth2Client } from "google-auth-library";
 import { CreateEventsInput } from "../../tools/registry.js";
 import { BaseToolHandler } from "./BaseToolHandler.js";
 import type { calendar_v3 } from 'googleapis';
-import { createTimeObject, usesFallbackTimeZone } from "../../utils/datetime.js";
+import { createTimeObject } from "../../utils/datetime.js";
 import { createStructuredResponse } from "../../utils/response-builder.js";
+import { getDefaultCalendarId } from "../../config/AppConfig.js";
 import { CreateEventsResponse, convertGoogleEventToStructured, StructuredEvent } from "../../types/structured-responses.js";
 
 export class CreateEventsHandler extends BaseToolHandler {
@@ -19,7 +20,7 @@ export class CreateEventsHandler extends BaseToolHandler {
 
         // Pre-validate shared defaults: resolve account and calendar once before the loop
         const defaultAccount = sharedDefaults.account;
-        const defaultCalendarId = sharedDefaults.calendarId ?? 'primary';
+        const defaultCalendarId = sharedDefaults.calendarId ?? getDefaultCalendarId();
 
         // Fail fast: validate default account/OAuth before iterating
         const hasPerEventAccountOverrides = validArgs.events.some(e => e.account);
@@ -46,7 +47,7 @@ export class CreateEventsHandler extends BaseToolHandler {
 
             // Merge shared defaults with per-event overrides
             const account = eventInput.account ?? sharedDefaults.account;
-            const calendarId = eventInput.calendarId ?? sharedDefaults.calendarId ?? 'primary';
+            const calendarId = eventInput.calendarId ?? sharedDefaults.calendarId ?? getDefaultCalendarId();
             const timeZone = eventInput.timeZone ?? sharedDefaults.timeZone;
             const sendUpdates = eventInput.sendUpdates ?? sharedDefaults.sendUpdates;
 
@@ -70,16 +71,13 @@ export class CreateEventsHandler extends BaseToolHandler {
                     calendarCache.set(cacheKey, calendar);
                 }
 
-                // Cache getCalendarTimezone per unique (account, calendarId, strictness): a lenient
-                // lookup may have fallen back to UTC, which a timezone-naive event must not reuse
+                // Cache getCalendarTimezone per unique (account, calendarId) pair
                 let tz = timeZone;
                 if (!tz) {
-                    const operation = usesFallbackTimeZone(eventInput.start) || usesFallbackTimeZone(eventInput.end)
-                        ? 'write' : 'read';
-                    const tzCacheKey = `${selectedAccountId}:${resolvedCalendarId}:${operation}`;
+                    const tzCacheKey = `${selectedAccountId}:${resolvedCalendarId}`;
                     let cachedTz = timezoneCache.get(tzCacheKey);
                     if (!cachedTz) {
-                        cachedTz = await this.getCalendarTimezone(oauth2Client, resolvedCalendarId, operation);
+                        cachedTz = await this.getCalendarTimezone(oauth2Client, resolvedCalendarId);
                         timezoneCache.set(tzCacheKey, cachedTz);
                     }
                     tz = cachedTz;

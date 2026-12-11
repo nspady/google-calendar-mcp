@@ -96,14 +96,6 @@ export class GetCurrentTimeHandler extends BaseToolHandler {
         return offset === 'Z' ? `${iso}Z` : `${iso}${offset}`;
     }
 
-    private getSystemTimeZone(): string {
-        try {
-            return Intl.DateTimeFormat().resolvedOptions().timeZone;
-        } catch {
-            return 'UTC'; // Fallback to UTC if system timezone detection fails
-        }
-    }
-    
     private getTimezoneOffset(_date: Date, timeZone: string): string {
         try {
             const offsetMinutes = this.getTimezoneOffsetMinutes(timeZone);

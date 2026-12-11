@@ -3,8 +3,9 @@ import { OAuth2Client } from "google-auth-library";
 import { CreateEventInput } from "../../tools/registry.js";
 import { BaseToolHandler } from "./BaseToolHandler.js";
 import { calendar_v3 } from 'googleapis';
-import { createTimeObject, usesFallbackTimeZone } from "../../utils/datetime.js";
+import { createTimeObject } from "../../utils/datetime.js";
 import { validateEventId } from "../../utils/event-id-validator.js";
+import { getDefaultCalendarId } from "../../config/AppConfig.js";
 import { EventWithLabel, eventLabelParams } from "../../utils/event-labels.js";
 import { ConflictDetectionService } from "../../services/conflict-detection/index.js";
 import { CONFLICT_DETECTION_CONFIG } from "../../services/conflict-detection/config.js";
@@ -26,7 +27,7 @@ export class CreateEventHandler extends BaseToolHandler {
         // Also resolves calendar name to ID if a name was provided
         const { client: oauth2Client, accountId: selectedAccountId, calendarId: resolvedCalendarId } = await this.getClientWithAutoSelection(
             args.account,
-            validArgs.calendarId,
+            validArgs.calendarId ?? getDefaultCalendarId(),
             accounts,
             'write'
         );
@@ -108,11 +109,8 @@ export class CreateEventHandler extends BaseToolHandler {
                 validateEventId(args.eventId);
             }
             
-            // Use provided timezone or calendar's default timezone
-            // A failed lookup only blocks creation when a timezone-naive time depends on it
-            const needsDefaultZone = usesFallbackTimeZone(args.start) || usesFallbackTimeZone(args.end);
-            const timezone = args.timeZone ||
-                await this.getCalendarTimezone(client, args.calendarId, needsDefaultZone ? 'write' : 'read');
+            // Use provided timezone or the calendar's resolved timezone (see getCalendarTimezone)
+            const timezone = args.timeZone || await this.getCalendarTimezone(client, args.calendarId ?? getDefaultCalendarId());
 
             // Determine transparency and visibility based on event type
             const { transparency, visibility } = this.getEventTypeDefaults(args);
@@ -155,7 +153,7 @@ export class CreateEventHandler extends BaseToolHandler {
             const supportsAttachments = args.attachments ? true : undefined;
             
             const response = await calendar.events.insert({
-                calendarId: args.calendarId,
+                calendarId: args.calendarId ?? getDefaultCalendarId(),
                 requestBody: requestBody,
                 sendUpdates: args.sendUpdates,
                 ...(conferenceDataVersion && { conferenceDataVersion }),

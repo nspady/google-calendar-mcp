@@ -145,9 +145,9 @@ export class FreeBusyEventHandler extends BaseToolHandler {
 
       // Determine timezone with correct precedence:
       // 1. Explicit timeZone parameter (highest priority)
-      // 2. Primary calendar's default timezone (fallback)
-      // 3. UTC if calendar timezone retrieval fails
-      // getCalendarTimezone falls back to UTC (with a stderr warning) on read paths
+      // 2. The primary calendar's resolved timezone (see getCalendarTimezone:
+      //    calendar list → calendar metadata → GOOGLE_CALENDAR_MCP_DEFAULT_TIMEZONE
+      //    → host system timezone → UTC, with a stderr warning when lookups fail)
       const timezone = args.timeZone || await this.getCalendarTimezone(client, 'primary');
 
       // Convert time boundaries to RFC3339 format for Google Calendar API

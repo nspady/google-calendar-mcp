@@ -90,9 +90,6 @@ export function convertToRFC3339(datetime: string, fallbackTimezone: string): st
 
             const [, year, month, day, hour, minute, second] = match.map(Number);
 
-            // Create a temporary date in UTC to get the baseline
-            const utcDate = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
-
             // Find what UTC time corresponds to the desired local time in the target timezone
             // We do this by binary search approach or by using the timezone offset
             const targetDate = convertLocalTimeToUTC(year, month - 1, day, hour, minute, second, fallbackTimezone);
@@ -109,11 +106,6 @@ export function convertToRFC3339(datetime: string, fallbackTimezone: string): st
  * Convert a local time in a specific timezone to UTC
  */
 function convertLocalTimeToUTC(year: number, month: number, day: number, hour: number, minute: number, second: number, timezone: string): Date {
-    // Create a date that we'll use to find the correct UTC time
-    // Start with the assumption that it's in UTC
-    let testDate = new Date(Date.UTC(year, month, day, hour, minute, second));
-    
-    // Get what this UTC time looks like in the target timezone
     const options: Intl.DateTimeFormatOptions = {
         timeZone: timezone,
         year: 'numeric',
@@ -124,23 +116,36 @@ function convertLocalTimeToUTC(year: number, month: number, day: number, hour: n
         second: '2-digit',
         hour12: false
     };
-    
-    // Format the test date in the target timezone
     const formatter = new Intl.DateTimeFormat('sv-SE', options);
-    const formattedInTargetTZ = formatter.format(testDate);
-    
-    // Parse the formatted result to see what time it shows
-    const [datePart, timePart] = formattedInTargetTZ.split(' ');
-    const [targetYear, targetMonth, targetDay] = datePart.split('-').map(Number);
-    const [targetHour, targetMinute, targetSecond] = timePart.split(':').map(Number);
-    
-    // Calculate the difference between what we want and what we got
-    const wantedTime = new Date(year, month, day, hour, minute, second).getTime();
-    const actualTime = new Date(targetYear, targetMonth - 1, targetDay, targetHour, targetMinute, targetSecond).getTime();
-    const offsetMs = wantedTime - actualTime;
-    
-    // Adjust the UTC time by the offset
-    return new Date(testDate.getTime() + offsetMs);
+
+    // Naive epoch of the wall-clock time the target zone displays at a given instant.
+    // All epochs are built with Date.UTC so the host timezone cancels out entirely;
+    // using host-local new Date() here shifted results by an hour whenever the host
+    // interpretation straddled a DST boundary.
+    const wallClockEpoch = (instant: number): number => {
+        const [datePart, timePart] = formatter.format(new Date(instant)).split(' ');
+        const [targetYear, targetMonth, targetDay] = datePart.split('-').map(Number);
+        const [targetHour, targetMinute, targetSecond] = timePart.split(':').map(Number);
+        return Date.UTC(targetYear, targetMonth - 1, targetDay, targetHour, targetMinute, targetSecond);
+    };
+
+    // Fixed-point iteration: candidate = wantedTime - zoneOffset(candidate), where
+    // zoneOffset(c) = wallClockEpoch(c) - c. Two passes are needed near DST
+    // transitions: the first pass uses the offset at the naive epoch, which can sit
+    // on the wrong side of the transition (e.g. 03:00 on the America/New_York
+    // spring-forward day: the offset at 03:00Z is still EST, so a single pass would
+    // return 08:00Z, which displays as 04:00; the second pass re-checks at the
+    // corrected instant and lands on 07:00Z). Times away from a boundary converge
+    // after the first pass and the loop exits early once the candidate is stable.
+    const wantedTime = Date.UTC(year, month, day, hour, minute, second);
+    let candidate = wantedTime;
+    for (let pass = 0; pass < 2; pass++) {
+        const next = wantedTime - (wallClockEpoch(candidate) - candidate);
+        if (next === candidate) break;
+        candidate = next;
+    }
+
+    return new Date(candidate);
 }
 
 /**

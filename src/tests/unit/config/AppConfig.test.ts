@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import * as path from 'path';
 import { readdirSync, readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
-import { ConfigError, formatResolvedConfig, getServiceAccountConfig, loadAppConfig } from '../../../config/AppConfig.js';
+import { ConfigError, formatResolvedConfig, getDefaultCalendarId, getDefaultTimeZone, getServiceAccountConfig, loadAppConfig } from '../../../config/AppConfig.js';
 
 // Minimal env so tests don't depend on the developer's shell
 const baseEnv = (overrides: Record<string, string> = {}): NodeJS.ProcessEnv => ({
@@ -172,6 +172,34 @@ describe('formatResolvedConfig', () => {
   it('omits HTTP-only settings for stdio', () => {
     const output = formatResolvedConfig(loadAppConfig([], baseEnv()));
     expect(output).not.toContain('  port:');
+  });
+});
+
+describe('getDefaultCalendarId', () => {
+  it('defaults to primary when unset or blank', () => {
+    expect(getDefaultCalendarId(baseEnv())).toBe('primary');
+    expect(getDefaultCalendarId(baseEnv({ GOOGLE_CALENDAR_MCP_DEFAULT_CALENDAR_ID: '' }))).toBe('primary');
+    expect(getDefaultCalendarId(baseEnv({ GOOGLE_CALENDAR_MCP_DEFAULT_CALENDAR_ID: '   ' }))).toBe('primary');
+  });
+
+  it('returns the configured calendar id, trimmed', () => {
+    expect(getDefaultCalendarId(baseEnv({ GOOGLE_CALENDAR_MCP_DEFAULT_CALENDAR_ID: 'team@group.calendar.google.com' })))
+      .toBe('team@group.calendar.google.com');
+    expect(getDefaultCalendarId(baseEnv({ GOOGLE_CALENDAR_MCP_DEFAULT_CALENDAR_ID: ' work ' }))).toBe('work');
+  });
+});
+
+describe('getDefaultTimeZone', () => {
+  it('returns undefined when unset, blank, or not a valid IANA zone', () => {
+    expect(getDefaultTimeZone(baseEnv())).toBeUndefined();
+    expect(getDefaultTimeZone(baseEnv({ GOOGLE_CALENDAR_MCP_DEFAULT_TIMEZONE: '' }))).toBeUndefined();
+    expect(getDefaultTimeZone(baseEnv({ GOOGLE_CALENDAR_MCP_DEFAULT_TIMEZONE: 'Mars/Olympus_Mons' }))).toBeUndefined();
+    expect(getDefaultTimeZone(baseEnv({ GOOGLE_CALENDAR_MCP_DEFAULT_TIMEZONE: 'not a zone' }))).toBeUndefined();
+  });
+
+  it('accepts a valid IANA zone, including an explicit UTC', () => {
+    expect(getDefaultTimeZone(baseEnv({ GOOGLE_CALENDAR_MCP_DEFAULT_TIMEZONE: 'America/Chicago' }))).toBe('America/Chicago');
+    expect(getDefaultTimeZone(baseEnv({ GOOGLE_CALENDAR_MCP_DEFAULT_TIMEZONE: ' UTC ' }))).toBe('UTC');
   });
 });
 

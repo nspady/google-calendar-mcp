@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { CreateEventHandler } from '../../../handlers/core/CreateEventHandler.js';
 import { OAuth2Client } from 'google-auth-library';
 import { CalendarRegistry } from '../../../services/CalendarRegistry.js';
@@ -1234,6 +1234,58 @@ describe('CreateEventHandler', () => {
       expect(insertCall.eventLabelVersion).toBe(1);
       expect(insertCall.requestBody.colorId).toBe('5');
       expect(insertCall.requestBody.eventLabelId).toBe('22222222-3333-4444-5555-666666666666');
+    });
+  });
+
+  describe('Default calendar and timezone resolution', () => {
+    const createdEvent = {
+      id: 'generated-id-123',
+      summary: 'Test Event',
+      start: { dateTime: '2025-01-15T10:00:00' },
+      end: { dateTime: '2025-01-15T11:00:00' },
+      htmlLink: 'https://calendar.google.com/event?eid=abc123'
+    };
+
+    afterEach(() => {
+      delete process.env.GOOGLE_CALENDAR_MCP_DEFAULT_CALENDAR_ID;
+      delete process.env.GOOGLE_CALENDAR_MCP_DEFAULT_TIMEZONE;
+    });
+
+    it('uses GOOGLE_CALENDAR_MCP_DEFAULT_CALENDAR_ID when calendarId is omitted', async () => {
+      process.env.GOOGLE_CALENDAR_MCP_DEFAULT_CALENDAR_ID = 'team@group.calendar.google.com';
+      mockCalendar.events.insert.mockResolvedValue({ data: createdEvent });
+
+      await handler.runTool({ summary: 'Test Event', start: '2025-01-15T10:00:00', end: '2025-01-15T11:00:00' }, mockAccounts);
+
+      expect((handler as any).getClientWithAutoSelection).toHaveBeenCalledWith(
+        undefined, 'team@group.calendar.google.com', mockAccounts, 'write'
+      );
+    });
+
+    it("falls back to 'primary' when the env var is unset", async () => {
+      delete process.env.GOOGLE_CALENDAR_MCP_DEFAULT_CALENDAR_ID;
+      mockCalendar.events.insert.mockResolvedValue({ data: createdEvent });
+
+      await handler.runTool({ summary: 'Test Event', start: '2025-01-15T10:00:00', end: '2025-01-15T11:00:00' }, mockAccounts);
+
+      expect((handler as any).getClientWithAutoSelection).toHaveBeenCalledWith(undefined, 'primary', mockAccounts, 'write');
+    });
+
+    it('respects an explicit UTC timeZone over the calendar default', async () => {
+      mockCalendar.events.insert.mockResolvedValue({ data: createdEvent });
+
+      await handler.runTool({
+        calendarId: 'primary',
+        summary: 'Test Event',
+        start: '2025-01-15T10:00:00',
+        end: '2025-01-15T11:00:00',
+        timeZone: 'UTC'
+      }, mockAccounts);
+
+      expect((handler as any).getCalendarTimezone).not.toHaveBeenCalled();
+      const insertCall = mockCalendar.events.insert.mock.calls[0][0];
+      expect(insertCall.requestBody.start).toEqual({ dateTime: '2025-01-15T10:00:00', timeZone: 'UTC' });
+      expect(insertCall.requestBody.end).toEqual({ dateTime: '2025-01-15T11:00:00', timeZone: 'UTC' });
     });
   });
 });

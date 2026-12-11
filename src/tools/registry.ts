@@ -353,7 +353,10 @@ export const ToolSchemas = {
 
   'create-event': z.object({
     account: singleAccountSchema,
-    calendarId: z.string().describe("ID of the calendar (use 'primary' for the main calendar)"),
+    calendarId: z.string().optional().describe(
+      "ID of the calendar (use 'primary' for the main calendar). Omit to use GOOGLE_CALENDAR_MCP_DEFAULT_CALENDAR_ID when set, otherwise 'primary'. " +
+      "Prefer omitting over forcing 'primary' when the target calendar's own timezone should apply."
+    ),
     eventId: z.string().optional().describe("Optional custom event ID (5-1024 characters, base32hex encoding: lowercase letters a-v and digits 0-9 only). If not provided, Google Calendar will generate one."),
     summary: z.string().describe("Title of the event"),
     description: z.string().optional().describe("Description/notes for the event"),
@@ -361,6 +364,8 @@ export const ToolSchemas = {
       .superRefine(superRefineTimeInput)
       .describe(
         "Event start time. String format: '2025-01-01T10:00:00' (timed) or '2025-01-01' (all-day). " +
+        "Do not append 'Z' to local wall-clock times: a trailing 'Z' forces UTC. Omit any offset to schedule in the calendar's timezone, " +
+        "or include a local offset such as '-05:00' for an absolute instant. " +
         "For per-field timezone, use JSON: '{\"dateTime\": \"2025-01-01T10:00:00\", \"timeZone\": \"America/Los_Angeles\"}'. " +
         "Per-field timezone is useful for events spanning multiple timezones (e.g., flights). " +
         "Note: If the dateTime already includes a timezone offset (e.g., 'Z' or '+05:00'), the embedded timezone takes precedence over the timeZone field."
@@ -369,6 +374,8 @@ export const ToolSchemas = {
       .superRefine(superRefineTimeInput)
       .describe(
         "Event end time. String format: '2025-01-01T11:00:00' (timed) or '2025-01-02' (all-day, exclusive). " +
+        "Do not append 'Z' to local wall-clock times: a trailing 'Z' forces UTC. Omit any offset to schedule in the calendar's timezone, " +
+        "or include a local offset such as '-05:00' for an absolute instant. " +
         "For per-field timezone, use JSON: '{\"dateTime\": \"2025-01-01T11:00:00\", \"timeZone\": \"America/New_York\"}'. " +
         "Per-field timezone is useful for events spanning multiple timezones (e.g., flights). " +
         "Note: If the dateTime already includes a timezone offset (e.g., 'Z' or '+05:00'), the embedded timezone takes precedence over the timeZone field."
@@ -515,7 +522,8 @@ export const ToolSchemas = {
       .optional()
       .describe("Default account for all events. Individual events can override this."),
     calendarId: z.string().optional().describe(
-      "Default calendar ID for all events (use 'primary' for the main calendar). Individual events can override this. Defaults to 'primary' if not specified."
+      "Default calendar ID for all events (use 'primary' for the main calendar). Individual events can override this. " +
+      "Omit to use GOOGLE_CALENDAR_MCP_DEFAULT_CALENDAR_ID when set, otherwise 'primary'."
     ),
     timeZone: ianaTimeZone().optional().describe(
       "Default IANA timezone for all events (e.g., 'America/Los_Angeles'). Individual events can override this."
@@ -527,10 +535,10 @@ export const ToolSchemas = {
       summary: z.string().describe("Title of the event"),
       start: z.string()
         .refine(isValidIsoDateOrDateTime, "Must be ISO 8601 format: '2025-01-01T10:00:00' for timed events or '2025-01-01' for all-day events")
-        .describe("Event start time: '2025-01-01T10:00:00' for timed events or '2025-01-01' for all-day events"),
+        .describe("Event start time: '2025-01-01T10:00:00' for timed events or '2025-01-01' for all-day events. Do not append 'Z' to local wall-clock times (a trailing 'Z' forces UTC); omit any offset to schedule in the calendar's timezone"),
       end: z.string()
         .refine(isValidIsoDateOrDateTime, "Must be ISO 8601 format: '2025-01-01T11:00:00' for timed events or '2025-01-02' for all-day events")
-        .describe("Event end time: '2025-01-01T11:00:00' for timed events or '2025-01-02' for all-day events (exclusive)"),
+        .describe("Event end time: '2025-01-01T11:00:00' for timed events or '2025-01-02' for all-day events (exclusive). Do not append 'Z' to local wall-clock times (a trailing 'Z' forces UTC); omit any offset to schedule in the calendar's timezone"),
       calendarId: z.string().optional().describe("Override calendar ID for this event"),
       account: z.string()
         .regex(/^[a-z0-9_-]{1,64}$/, "Account nickname must be 1-64 characters: lowercase letters, numbers, dashes, underscores only")
