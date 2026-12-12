@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.8.2](https://github.com/nspady/google-calendar-mcp/compare/v2.8.1...v2.8.2) (2026-12-12)
+
+
+### Bug Fixes
+
+* **create-events:** keep the outcome open when the repeat fails ([2786538](https://github.com/nspady/google-calendar-mcp/commit/2786538a4cf64cf66070fab04ede8d5c0db8a2c5))
+* **create-events:** stop reporting saved events as failed after a lost reply ([5265434](https://github.com/nspady/google-calendar-mcp/commit/52654341ed1a48c235562f61a8d17982bf2bc175))
+* **create-events:** stop reporting saved events as failed after a lost reply ([c34747e](https://github.com/nspady/google-calendar-mcp/commit/c34747e11c145d5574d268b623f2aeb456bb901b))
+* **create-events:** treat a missed lookup as unknown, not as never saved ([a87cc7e](https://github.com/nspady/google-calendar-mcp/commit/a87cc7e9a9e2088cdb7daf5b8cca3712bb1b0a3d))
+* keep clearCache() from being undone by an older calendar request ([f72c2c8](https://github.com/nspady/google-calendar-mcp/commit/f72c2c87ae34f6a556a24d6f02e52217b5daa2fc))
+* keep clearCache() from being undone by an older calendar request ([e41d219](https://github.com/nspady/google-calendar-mcp/commit/e41d2196484e5cebe6c449c9f9c45c33cc2e1b0a))
+
 ## [2.8.1](https://github.com/nspady/google-calendar-mcp/compare/v2.8.0...v2.8.1) (2026-10-28)
 
 
