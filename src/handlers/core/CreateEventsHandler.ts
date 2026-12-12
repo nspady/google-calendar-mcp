@@ -53,6 +53,11 @@ export class CreateEventsHandler extends BaseToolHandler {
         let lastErrorMessage = '';
         const MAX_CONSECUTIVE_FAILURES = 3;
 
+        // And after 3 consecutive events whose first insert got no reply. The repeat can save each
+        // one, but each costs a full timeout, and a long batch would outlast the client's own.
+        let consecutiveRepeats = 0;
+        const MAX_CONSECUTIVE_REPEATS = 3;
+
         for (let i = 0; i < validArgs.events.length; i++) {
             const eventInput = validArgs.events[i];
 
@@ -61,6 +66,9 @@ export class CreateEventsHandler extends BaseToolHandler {
             const calendarId = eventInput.calendarId ?? sharedDefaults.calendarId ?? 'primary';
             const timeZone = eventInput.timeZone ?? sharedDefaults.timeZone;
             const sendUpdates = eventInput.sendUpdates ?? sharedDefaults.sendUpdates;
+
+            let neededRepeat = false;
+            let skipReason: string | undefined;
 
             try {
                 const cacheKey = `${account ?? ''}:${calendarId}`;
@@ -121,12 +129,13 @@ export class CreateEventsHandler extends BaseToolHandler {
 
                 const conferenceDataVersion = eventInput.conferenceData ? 1 : undefined;
 
-                const event = await this.insertEvent(calendar, eventId, {
+                const { event, repeated } = await this.insertEvent(calendar, eventId, {
                     calendarId: resolvedCalendarId,
                     requestBody,
                     sendUpdates,
                     ...(conferenceDataVersion && { conferenceDataVersion }),
                 });
+                neededRepeat = repeated;
 
                 if (!event) {
                     throw new Error('Failed to create event, no data returned');
@@ -140,6 +149,8 @@ export class CreateEventsHandler extends BaseToolHandler {
                 consecutiveFailures = 0;
                 lastErrorMessage = '';
             } catch (error: unknown) {
+                // An unknown outcome only follows a first attempt that got no reply
+                if (error instanceof InsertOutcomeUnknown) neededRepeat = true;
                 const errorMessage = this.formatGoogleApiError(error);
 
                 failed.push({
@@ -157,17 +168,26 @@ export class CreateEventsHandler extends BaseToolHandler {
                     lastErrorMessage = errorMessage;
                 }
 
-                if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES && i < validArgs.events.length - 1) {
-                    // Fail remaining events with same error
-                    for (let j = i + 1; j < validArgs.events.length; j++) {
-                        failed.push({
-                            index: j,
-                            summary: validArgs.events[j].summary,
-                            error: `Skipped: ${lastErrorMessage}`,
-                        });
-                    }
-                    break;
+                if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+                    skipReason = lastErrorMessage;
                 }
+            }
+
+            consecutiveRepeats = neededRepeat ? consecutiveRepeats + 1 : 0;
+            if (!skipReason && consecutiveRepeats >= MAX_CONSECUTIVE_REPEATS) {
+                skipReason = `Google did not reply to the first attempt for ${MAX_CONSECUTIVE_REPEATS} events in a row. This event was not sent.`;
+            }
+
+            if (skipReason && i < validArgs.events.length - 1) {
+                // Fail remaining events with the reason the batch stopped
+                for (let j = i + 1; j < validArgs.events.length; j++) {
+                    failed.push({
+                        index: j,
+                        summary: validArgs.events[j].summary,
+                        error: `Skipped: ${skipReason}`,
+                    });
+                }
+                break;
             }
         }
 
@@ -196,21 +216,22 @@ export class CreateEventsHandler extends BaseToolHandler {
      * A timeout or dropped connection doesn't mean Google didn't save the event. Reporting it as
      * failed invites a retry that creates a second copy. The repeat carries the same event ID, so
      * if the first attempt was saved Google answers 409 and the saved event is returned instead.
+     * `repeated` says whether the second attempt was needed.
      * Throws InsertOutcomeUnknown when it can't tell whether the event was saved.
      */
     private async insertEvent(
         calendar: calendar_v3.Calendar,
         eventId: string,
         params: calendar_v3.Params$Resource$Events$Insert
-    ): Promise<calendar_v3.Schema$Event | null | undefined> {
+    ): Promise<{ event: calendar_v3.Schema$Event | null | undefined; repeated: boolean }> {
         try {
-            return (await calendar.events.insert(params)).data;
+            return { event: (await calendar.events.insert(params)).data, repeated: false };
         } catch (error) {
             if (!this.gotNoReply(error)) throw error;
         }
 
         try {
-            return (await calendar.events.insert(params)).data;
+            return { event: (await calendar.events.insert(params)).data, repeated: true };
         } catch (error) {
             if (this.gotNoReply(error)) {
                 throw new InsertOutcomeUnknown(`No reply from Google after two attempts (${error.message}).`, eventId);
@@ -221,10 +242,12 @@ export class CreateEventsHandler extends BaseToolHandler {
             const saved = await calendar.events
                 .get({ calendarId: params.calendarId, eventId })
                 .then(response => response.data, () => undefined);
-            if (saved) return saved;
+            if (saved) return { event: saved, repeated: true };
 
             // Saved but unreadable: report what was sent.
-            if (error instanceof GaxiosError && error.response?.status === 409) return params.requestBody;
+            if (error instanceof GaxiosError && error.response?.status === 409) {
+                return { event: params.requestBody, repeated: true };
+            }
 
             // Not finding the event doesn't show it was never saved: the first request can still
             // arrive, and a read straight after a write may not see it yet.

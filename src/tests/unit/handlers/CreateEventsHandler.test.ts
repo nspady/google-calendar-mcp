@@ -857,6 +857,83 @@ describe('CreateEventsHandler', () => {
       expect(mockCalendar.events.insert).toHaveBeenCalledTimes(6);
     });
 
+    describe('a run of lost replies', () => {
+      const batch = (count: number) => Array.from({ length: count }, (_, n) => (
+        { summary: `Event ${n + 1}`, start: '2025-06-16T10:00:00', end: '2025-06-16T11:00:00' }
+      ));
+      // Saves the named events and loses the reply to their first insert. The repeat gets Google's
+      // 409, or no reply either for the events in `twice`.
+      const loseFirstReplyFor = (summaries: string[], twice: string[] = []) => {
+        const sent = new Set<string>();
+        mockCalendar.events.insert.mockImplementation(async (params: any) => {
+          const { id, summary } = params.requestBody;
+          if (!summaries.includes(summary)) return save(params);
+          if (!sent.has(id)) {
+            sent.add(id);
+            return saveThenLoseReply(params);
+          }
+          if (twice.includes(summary)) throw noReply();
+          return save(params);
+        });
+      };
+
+      it('should stop after 3 consecutive events that needed the repeat', async () => {
+        const events = batch(5);
+        loseFirstReplyFor(events.map(event => event.summary));
+
+        const result = await handler.runTool({ events }, mockAccounts);
+
+        const response = JSON.parse(result.content[0].text);
+        // The three that were sent are reported as created, not failed
+        expect(response.created.map((event: any) => event.summary)).toEqual(['Event 1', 'Event 2', 'Event 3']);
+        expect(response.failed.map((entry: any) => entry.index)).toEqual([3, 4]);
+        for (const entry of response.failed) {
+          expect(entry.error).toBe('Skipped: Google did not reply to the first attempt for 3 events in a row. This event was not sent.');
+        }
+        // Three events were tried twice each; the last two were never sent
+        expect(mockCalendar.events.insert).toHaveBeenCalledTimes(6);
+        expect(saved).toHaveLength(3);
+      });
+
+      it('should start the count again when a first attempt is answered', async () => {
+        const events = batch(6);
+        loseFirstReplyFor(['Event 1', 'Event 2', 'Event 4', 'Event 5']);
+
+        const result = await handler.runTool({ events }, mockAccounts);
+
+        const response = JSON.parse(result.content[0].text);
+        expect(response.totalCreated).toBe(6);
+        expect(response.failed).toBeUndefined();
+        expect(saved).toHaveLength(6);
+      });
+
+      it('should count an event whose outcome stayed unknown', async () => {
+        const events = batch(4);
+        // Event 2 is saved, and both of its attempts get no reply
+        loseFirstReplyFor(['Event 1', 'Event 2', 'Event 3'], ['Event 2']);
+
+        const result = await handler.runTool({ events }, mockAccounts);
+
+        const response = JSON.parse(result.content[0].text);
+        expect(response.created.map((event: any) => event.summary)).toEqual(['Event 1', 'Event 3']);
+        expect(response.failed.map((entry: any) => entry.index)).toEqual([1, 3]);
+        expect(response.failed[0].error).toContain('may still have been created');
+        expect(response.failed[1].error).toMatch(/^Skipped: Google did not reply to the first attempt/);
+        expect(response.failed[1].error).not.toContain('may still have been created');
+      });
+
+      it('should not stop a batch that ends on the third such event', async () => {
+        const events = batch(3);
+        loseFirstReplyFor(events.map(event => event.summary));
+
+        const result = await handler.runTool({ events }, mockAccounts);
+
+        const response = JSON.parse(result.content[0].text);
+        expect(response.totalCreated).toBe(3);
+        expect(response.failed).toBeUndefined();
+      });
+    });
+
     it('should not repeat an insert that Google rejected', async () => {
       mockCalendar.events.insert.mockImplementationOnce(async () => { throw httpError(403); });
 
