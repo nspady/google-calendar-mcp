@@ -934,6 +934,54 @@ describe('CreateEventsHandler', () => {
       });
     });
 
+    describe('a request that never left the machine', () => {
+      // What gaxios throws when the connection is refused or the host does not resolve: no HTTP
+      // response, and the system error code copied from the cause.
+      const neverSent = (code: string) =>
+        new GaxiosError(`request failed, reason: ${code}`, {} as any, undefined, Object.assign(new Error(code), { code }));
+
+      it.each(['ECONNREFUSED', 'ENOTFOUND'])('should report %s as an ordinary failure, with no repeat', async (code) => {
+        mockCalendar.events.insert.mockImplementation(async () => { throw neverSent(code); });
+
+        const result = await handler.runTool({ events: [args.events[0]] }, mockAccounts);
+
+        expect(result.isError).toBe(true);
+        const response = JSON.parse(result.content[0].text);
+        expect(response.failed[0].error).not.toContain('may still have been created');
+        expect(mockCalendar.events.insert).toHaveBeenCalledTimes(1);
+        expect(mockCalendar.events.get).not.toHaveBeenCalled();
+      });
+
+      it('should still say the event may exist when only the repeat could not be sent', async () => {
+        // The first attempt was saved and its reply lost. Then the network went away.
+        mockCalendar.events.insert
+          .mockImplementationOnce(saveThenLoseReply)
+          .mockImplementationOnce(async () => { throw neverSent('ECONNREFUSED'); });
+        mockCalendar.events.get.mockRejectedValue(neverSent('ECONNREFUSED'));
+
+        const result = await handler.runTool({ events: [args.events[0]] }, mockAccounts);
+
+        expect(saved).toHaveLength(1);
+        expect(result.isError).toBe(true);
+        const response = JSON.parse(result.content[0].text);
+        expect(response.failed[0].error).toContain('may still have been created');
+        expect(response.failed[0].error).toContain(saved[0].id);
+      });
+
+      it('should still repeat after a connection that was dropped', async () => {
+        // A reset can come after Google has the request, so it stays a lost reply
+        const dropped = new GaxiosError('socket hang up', {} as any, undefined, Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }));
+        mockCalendar.events.insert.mockImplementationOnce(async (params: any) => { save(params); throw dropped; });
+
+        const result = await handler.runTool({ events: [args.events[0]] }, mockAccounts);
+
+        const response = JSON.parse(result.content[0].text);
+        expect(response.totalCreated).toBe(1);
+        expect(mockCalendar.events.insert).toHaveBeenCalledTimes(2);
+        expect(saved).toHaveLength(1);
+      });
+    });
+
     it('should not repeat an insert that Google rejected', async () => {
       mockCalendar.events.insert.mockImplementationOnce(async () => { throw httpError(403); });
 

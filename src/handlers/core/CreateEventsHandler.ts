@@ -12,6 +12,9 @@ import { CreateEventsResponse, convertGoogleEventToStructured, StructuredEvent }
 const mayExist = (eventId: string) =>
     `The event may still have been created. Look up event ID ${eventId} before retrying.`;
 
+// Failures where the request never left this machine, so Google can't have saved anything.
+const NEVER_SENT = new Set(['ECONNREFUSED', 'ENOTFOUND']);
+
 /** An insert whose outcome is unknown: Google may have saved the event under this ID. */
 class InsertOutcomeUnknown extends McpError {
     constructor(reason: string, readonly eventId: string) {
@@ -258,6 +261,6 @@ export class CreateEventsHandler extends BaseToolHandler {
 
     /** True when a request may have reached Google but no HTTP response came back. */
     private gotNoReply(error: unknown): error is GaxiosError {
-        return error instanceof GaxiosError && !error.response;
+        return error instanceof GaxiosError && !error.response && !NEVER_SENT.has(String(error.code));
     }
 }
