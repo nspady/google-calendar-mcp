@@ -29,11 +29,9 @@ export class GetCurrentTimeHandler extends BaseToolHandler {
             timezone = validArgs.timeZone;
         } else {
             try {
+                // getCalendarTimezone implements the full fallback chain
+                // (calendar zone → env default → host zone), so its result is final.
                 timezone = await this.getCalendarTimezone(oauth2Client, 'primary');
-                if (timezone === 'UTC') {
-                    const sys = this.getSystemTimeZone();
-                    if (sys !== 'UTC') timezone = sys;
-                }
             } catch {
                 timezone = this.getSystemTimeZone();
             }
@@ -94,14 +92,6 @@ export class GetCurrentTimeHandler extends BaseToolHandler {
         return offset === 'Z' ? `${iso}Z` : `${iso}${offset}`;
     }
 
-    private getSystemTimeZone(): string {
-        try {
-            return Intl.DateTimeFormat().resolvedOptions().timeZone;
-        } catch {
-            return 'UTC'; // Fallback to UTC if system timezone detection fails
-        }
-    }
-    
     private getTimezoneOffset(_date: Date, timeZone: string): string {
         try {
             const offsetMinutes = this.getTimezoneOffsetMinutes(timeZone);

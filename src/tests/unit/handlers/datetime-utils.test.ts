@@ -13,6 +13,17 @@ describe('Datetime Utilities', () => {
       expect(hasTimezoneInDatetime('2024-01-01T10:00:00')).toBe(false);
       expect(hasTimezoneInDatetime('2024-01-01 10:00:00')).toBe(false);
     });
+
+    it('should return true for timezone-aware datetimes with fractional seconds', () => {
+      expect(hasTimezoneInDatetime('2024-01-01T10:00:00.000Z')).toBe(true);
+      expect(hasTimezoneInDatetime('2024-01-01T10:00:00.123+05:00')).toBe(true);
+      expect(hasTimezoneInDatetime('2024-01-01T10:00:00.5-08:00')).toBe(true);
+    });
+
+    it('should return false for timezone-naive datetimes with fractional seconds', () => {
+      expect(hasTimezoneInDatetime('2024-01-01T10:00:00.000')).toBe(false);
+      expect(hasTimezoneInDatetime('2024-01-01T10:00:00.123456')).toBe(false);
+    });
   });
 
   describe('convertToRFC3339', () => {
@@ -42,6 +53,8 @@ describe('Datetime Utilities', () => {
       expect(usesFallbackTimeZone('2024-01-01')).toBe(false);
       expect(usesFallbackTimeZone('2024-01-01T10:00:00Z')).toBe(false);
       expect(usesFallbackTimeZone('2024-01-01T10:00:00-05:00')).toBe(false);
+      expect(usesFallbackTimeZone('2024-01-01T10:00:00.000Z')).toBe(false);
+      expect(usesFallbackTimeZone('2024-01-01T10:00:00.123')).toBe(true);
       expect(usesFallbackTimeZone('{"dateTime": "2024-01-01T10:00:00", "timeZone": "Asia/Tokyo"}')).toBe(false);
       expect(usesFallbackTimeZone('{"date": "2024-01-01"}')).toBe(false);
     });
@@ -53,6 +66,91 @@ describe('Datetime Utilities', () => {
 
     it('should still use an embedded offset when the fallback timezone is invalid', () => {
       expect(convertToRFC3339('2024-01-01T10:00:00Z', 'Invalid/Timezone')).toBe('2024-01-01T10:00:00Z');
+    });
+
+    it('should normalize a timezone-aware datetime with fractional seconds to whole seconds', () => {
+      expect(convertToRFC3339('2024-01-01T10:00:00.000Z', 'America/Los_Angeles')).toBe('2024-01-01T10:00:00Z');
+      expect(convertToRFC3339('2024-01-01T10:00:00.123Z', 'America/Los_Angeles')).toBe('2024-01-01T10:00:00Z');
+      expect(convertToRFC3339('2024-01-01T10:00:00.999+05:00', 'UTC')).toBe('2024-01-01T10:00:00+05:00');
+    });
+
+    it('should convert a timezone-naive datetime with fractional seconds using the fallback timezone', () => {
+      const result = convertToRFC3339('2024-06-15T14:30:00.000', 'UTC');
+      expect(result).toMatch(/^2024-06-15T\d{2}:\d{2}:\d{2}Z$/);
+      expect(result).not.toContain('.');
+    });
+  });
+
+  describe('convertToRFC3339 host timezone independence', () => {
+    // Node re-reads process.env.TZ at runtime, so each test can pin the host zone.
+    const withHostTZ = (tz: string, fn: () => void) => {
+      const previous = process.env.TZ;
+      process.env.TZ = tz;
+      try {
+        fn();
+      } finally {
+        if (previous === undefined) {
+          delete process.env.TZ;
+        } else {
+          process.env.TZ = previous;
+        }
+      }
+    };
+
+    it('converts correctly when the host straddles its own DST spring-forward boundary', () => {
+      // 2024-03-10 is the US spring-forward day; Berlin stays on CET (+1) until March 31.
+      // 01:30 Berlin wall-clock = 00:30Z. The old host-local interpretation shifted this
+      // by an hour because the wanted/actual wall-clock readings fell on opposite sides
+      // of the host's 02:00 local switch.
+      withHostTZ('America/New_York', () => {
+        expect(convertToRFC3339('2024-03-10T01:30:00', 'Europe/Berlin')).toBe('2024-03-10T00:30:00Z');
+      });
+    });
+
+    it('gives the same result regardless of the host timezone', () => {
+      const results: string[] = [];
+      for (const hostTZ of ['UTC', 'America/New_York', 'Asia/Tokyo', 'Pacific/Kiritimati']) {
+        withHostTZ(hostTZ, () => {
+          results.push(convertToRFC3339('2024-03-10T01:30:00', 'Europe/Berlin'));
+        });
+      }
+      expect(results).toEqual(['2024-03-10T00:30:00Z', '2024-03-10T00:30:00Z', '2024-03-10T00:30:00Z', '2024-03-10T00:30:00Z']);
+    });
+
+    it('handles the fall-back day deterministically (first occurrence wins)', () => {
+      // 2024-11-03 01:30 is ambiguous in New York (EDT then EST); the fixed-point
+      // iteration resolves to the first occurrence: 01:30-04:00 = 05:30Z.
+      withHostTZ('America/New_York', () => {
+        expect(convertToRFC3339('2024-11-03T01:30:00', 'America/New_York')).toBe('2024-11-03T05:30:00Z');
+      });
+      withHostTZ('UTC', () => {
+        expect(convertToRFC3339('2024-11-03T01:30:00', 'America/New_York')).toBe('2024-11-03T05:30:00Z');
+      });
+    });
+
+    it('resolves times adjacent to a DST transition to the correct side', () => {
+      // 03:00 on the spring-forward day is the first instant of EDT. The zone offset
+      // at the naive epoch (03:00Z) is still EST, so a single correction pass would
+      // return 08:00Z (which displays as 04:00); the second pass lands on 07:00Z.
+      withHostTZ('UTC', () => {
+        expect(convertToRFC3339('2024-03-10T03:00:00', 'America/New_York')).toBe('2024-03-10T07:00:00Z');
+      });
+      withHostTZ('America/New_York', () => {
+        expect(convertToRFC3339('2024-03-10T03:00:00', 'America/New_York')).toBe('2024-03-10T07:00:00Z');
+      });
+      withHostTZ('Asia/Tokyo', () => {
+        expect(convertToRFC3339('2024-03-10T03:00:00', 'America/New_York')).toBe('2024-03-10T07:00:00Z');
+      });
+    });
+
+    it('converts ordinary datetimes correctly on any host', () => {
+      withHostTZ('America/New_York', () => {
+        expect(convertToRFC3339('2024-07-01T12:00:00', 'America/New_York')).toBe('2024-07-01T16:00:00Z');
+        expect(convertToRFC3339('2024-01-01T12:00:00', 'America/New_York')).toBe('2024-01-01T17:00:00Z');
+      });
+      withHostTZ('Asia/Tokyo', () => {
+        expect(convertToRFC3339('2024-07-01T12:00:00', 'America/New_York')).toBe('2024-07-01T16:00:00Z');
+      });
     });
   });
 

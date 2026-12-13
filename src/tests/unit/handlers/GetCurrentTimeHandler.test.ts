@@ -207,5 +207,19 @@ describe('GetCurrentTimeHandler', () => {
       // Offset should be in the format +HH:MM, -HH:MM, or Z
       expect(response.offset).toMatch(/^([+-]\d{2}:\d{2}|Z)$/);
     });
+
+    it('preserves a UTC result from the timezone chain instead of substituting the host zone', async () => {
+      const handler = new GetCurrentTimeHandler();
+      const tzSpy = vi.spyOn(GetCurrentTimeHandler.prototype as any, 'getCalendarTimezone').mockResolvedValue('UTC');
+      const sysSpy = vi.spyOn(GetCurrentTimeHandler.prototype as any, 'getSystemTimeZone').mockReturnValue('America/Denver');
+
+      const result = await handler.runTool({}, mockAccounts);
+
+      const response = JSON.parse(result.content[0].text as string);
+      expect(response.timezone).toBe('UTC');
+      expect(sysSpy).not.toHaveBeenCalled();
+      tzSpy.mockRestore();
+      sysSpy.mockRestore();
+    });
   });
 });

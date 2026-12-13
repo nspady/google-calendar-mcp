@@ -135,23 +135,35 @@ describe('UpdateEventHandler', () => {
       mockCalendar.events.patch.mockResolvedValue({ data: { id: 'event123', summary: 'x' } });
     });
 
-    it('does not require the lookup for updates without new times', async () => {
+    it('resolves the calendar time zone with two arguments for updates without new times', async () => {
       await handler.runTool({ calendarId: 'primary', eventId: 'event123', summary: 'Renamed' }, mockAccounts);
-      expect((handler as any).getCalendarTimezone).toHaveBeenCalledWith(mockOAuth2Client, 'primary', 'read');
+      expect((handler as any).getCalendarTimezone).toHaveBeenCalledWith(mockOAuth2Client, 'primary');
     });
 
-    it('does not require the lookup when timeZone is explicit', async () => {
+    it('prefers an explicit timeZone over the resolved default', async () => {
       await handler.runTool({
         calendarId: 'primary', eventId: 'event123', start: '2025-01-15T10:00:00', end: '2025-01-15T11:00:00', timeZone: 'Europe/Paris'
       }, mockAccounts);
-      expect((handler as any).getCalendarTimezone).toHaveBeenCalledWith(mockOAuth2Client, 'primary', 'read');
+      expect(mockCalendar.events.patch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          requestBody: expect.objectContaining({
+            start: { dateTime: '2025-01-15T10:00:00', timeZone: 'Europe/Paris', date: null }
+          })
+        })
+      );
     });
 
-    it('requires the lookup for timezone-naive times', async () => {
+    it('uses the resolved default time zone for timezone-naive times', async () => {
       await handler.runTool({
         calendarId: 'primary', eventId: 'event123', start: '2025-01-15T10:00:00', end: '2025-01-15T11:00:00'
       }, mockAccounts);
-      expect((handler as any).getCalendarTimezone).toHaveBeenCalledWith(mockOAuth2Client, 'primary', 'write');
+      expect(mockCalendar.events.patch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          requestBody: expect.objectContaining({
+            start: { dateTime: '2025-01-15T10:00:00', timeZone: 'America/Los_Angeles', date: null }
+          })
+        })
+      );
     });
   });
 

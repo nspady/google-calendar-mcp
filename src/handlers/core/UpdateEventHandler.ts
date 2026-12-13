@@ -5,7 +5,7 @@ import { BaseToolHandler } from "./BaseToolHandler.js";
 import { calendar_v3 } from 'googleapis';
 import { RecurringEventHelpers, RecurringEventError, RECURRING_EVENT_ERRORS } from './RecurringEventHelpers.js';
 import { ConflictDetectionService } from "../../services/conflict-detection/index.js";
-import { createTimeObject, usesFallbackTimeZone } from "../../utils/datetime.js";
+import { createTimeObject } from "../../utils/datetime.js";
 import { EventWithLabel, eventLabelParams } from "../../utils/event-labels.js";
 import { 
     createStructuredResponse, 
@@ -111,16 +111,10 @@ export class UpdateEventHandler extends BaseToolHandler {
             const calendar = this.getCalendar(client);
             const helpers = new RecurringEventHelpers(calendar);
             
-            // The calendar's default zone only determines stored times when new times are given
-            // without an explicit timeZone; otherwise a failed lookup must not block the update
-            const needsDefaultZone = !args.timeZone && (
-                usesFallbackTimeZone(args.start) ||
-                usesFallbackTimeZone(args.end) ||
-                args.modificationScope === 'thisAndFollowing'
-            );
-            const defaultTimeZone = await this.getCalendarTimezone(
-                client, args.calendarId, needsDefaultZone ? 'write' : 'read'
-            );
+            // The calendar's resolved timezone only determines stored times when new
+            // times are given without an explicit timeZone; the lookup never blocks
+            // the update itself (it falls back through the documented chain)
+            const defaultTimeZone = await this.getCalendarTimezone(client, args.calendarId);
             
             // Detect event type and validate scope usage
             const eventType = await helpers.detectEventType(args.eventId, args.calendarId);
