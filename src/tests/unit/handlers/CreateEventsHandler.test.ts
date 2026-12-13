@@ -913,5 +913,40 @@ describe('CreateEventsHandler', () => {
 
       expect(getClientSpy).toHaveBeenCalledWith(undefined, 'primary', mockAccounts, 'write');
     });
+
+    it('skips default-calendar pre-validation when every event overrides calendarId', async () => {
+      process.env.GOOGLE_CALENDAR_MCP_DEFAULT_CALENDAR_ID = 'stale-cal';
+      mockCalendar.events.insert.mockResolvedValue({ data: makeMockEvent({ id: 'e1' }) });
+
+      const getClientSpy = vi.spyOn(handler as any, 'getClientWithAutoSelection');
+
+      const result = await handler.runTool({
+        events: [
+          { summary: 'Event 1', start: '2025-06-15T09:00:00', end: '2025-06-15T10:00:00', calendarId: 'work-cal' },
+        ]
+      }, mockAccounts);
+
+      expect(getClientSpy).not.toHaveBeenCalledWith(undefined, 'stale-cal', mockAccounts, 'write');
+      const response = JSON.parse(result.content[0].text);
+      expect(response.totalCreated).toBe(1);
+    });
+
+    it('still pre-validates the default calendar when some events use it', async () => {
+      process.env.GOOGLE_CALENDAR_MCP_DEFAULT_CALENDAR_ID = 'team@group.calendar.google.com';
+      mockCalendar.events.insert
+        .mockResolvedValueOnce({ data: makeMockEvent({ id: 'e1' }) })
+        .mockResolvedValueOnce({ data: makeMockEvent({ id: 'e2' }) });
+
+      const getClientSpy = vi.spyOn(handler as any, 'getClientWithAutoSelection');
+
+      await handler.runTool({
+        events: [
+          { summary: 'Event 1', start: '2025-06-15T09:00:00', end: '2025-06-15T10:00:00', calendarId: 'work-cal' },
+          { summary: 'Event 2', start: '2025-06-15T10:00:00', end: '2025-06-15T11:00:00' },
+        ]
+      }, mockAccounts);
+
+      expect(getClientSpy).toHaveBeenCalledWith(undefined, 'team@group.calendar.google.com', mockAccounts, 'write');
+    });
   });
 });

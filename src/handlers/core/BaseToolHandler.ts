@@ -552,9 +552,10 @@ Original error: ${errorMessage}`
 
     /**
      * The calendar's timeZone from its calendar-list entry, or undefined when the
-     * entry is missing, inaccessible, or carries no usable zone (empty or 'UTC', as
-     * shared and service-account calendars often do). Failures are recorded in
-     * `failures` instead of thrown so the caller can keep falling back.
+     * entry is missing, inaccessible, or carries no zone (empty, as shared and
+     * service-account calendars often do). An explicit zone — including 'UTC' —
+     * is always honored. Failures are recorded in `failures` instead of thrown so
+     * the caller can keep falling back.
      */
     private async fetchTimeZoneFromCalendarList(
         client: OAuth2Client,
@@ -565,7 +566,7 @@ Original error: ${errorMessage}`
             const calendar = this.getCalendar(client);
             const response = await calendar.calendarList.get({ calendarId });
             const timeZone = response.data?.timeZone;
-            return timeZone && timeZone !== 'UTC' ? timeZone : undefined;
+            return timeZone || undefined;
         } catch (error) {
             failures.push(error instanceof Error ? error.message : String(error));
             return undefined;
@@ -586,7 +587,7 @@ Original error: ${errorMessage}`
             if (!calendar.calendars?.get) return undefined;
             const response = await calendar.calendars.get({ calendarId });
             const timeZone = response.data?.timeZone;
-            return timeZone && timeZone !== 'UTC' ? timeZone : undefined;
+            return timeZone || undefined;
         } catch (error) {
             failures.push(error instanceof Error ? error.message : String(error));
             return undefined;

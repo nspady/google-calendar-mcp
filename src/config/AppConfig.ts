@@ -81,7 +81,7 @@ export const CONFIG_ENV_VARS: readonly EnvVarDoc[] = [
   { name: 'GOOGLE_SERVICE_ACCOUNT_SUBJECT', defaultValue: 'unset', description: 'Workspace user to impersonate with domain-wide delegation' },
   { name: 'GOOGLE_CALENDAR_MCP_TOKEN_PATH', defaultValue: '`$XDG_CONFIG_HOME/google-calendar-mcp/tokens.json`', description: 'Custom token storage location' },
   { name: 'GOOGLE_CALENDAR_MCP_DEFAULT_CALENDAR_ID', defaultValue: '`primary`', description: 'Calendar used by `create-event` and `create-events` when no calendarId is given' },
-  { name: 'GOOGLE_CALENDAR_MCP_DEFAULT_TIMEZONE', defaultValue: 'unset', description: 'IANA timezone used when the target calendar does not provide one (e.g. shared or service-account calendars whose zone would otherwise default to UTC)' },
+  { name: 'GOOGLE_CALENDAR_MCP_DEFAULT_TIMEZONE', defaultValue: 'unset', description: 'IANA timezone used when the target calendar does not provide one (e.g. shared or service-account calendars that report no zone)' },
   { name: 'XDG_CONFIG_HOME', defaultValue: '`~/.config`', description: 'Base config directory for token storage (ignored if GOOGLE_CALENDAR_MCP_TOKEN_PATH is set)' },
   { name: 'GOOGLE_ACCOUNT_MODE', defaultValue: '`normal`', description: 'Account nickname used for single-account operations and the `auth` command' },
   { name: 'ENABLED_TOOLS', cliFlag: '--enable-tools', defaultValue: 'all tools', description: 'Comma-separated list of tools to expose (see Tool Filtering)' },

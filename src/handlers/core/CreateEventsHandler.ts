@@ -36,8 +36,10 @@ export class CreateEventsHandler extends BaseToolHandler {
 
         // Fail fast: validate default account/OAuth before iterating
         const hasPerEventAccountOverrides = validArgs.events.some(e => e.account);
-        if (!hasPerEventAccountOverrides) {
-            // All events will use the shared account — validate it once upfront
+        const everyEventOverridesCalendar = validArgs.events.every(e => e.calendarId);
+        if (!hasPerEventAccountOverrides && !everyEventOverridesCalendar) {
+            // All events will use the shared account and default calendar — validate the pair once upfront.
+            // When every event names its own calendar, the default is unused and must not block the batch.
             await this.getClientWithAutoSelection(defaultAccount, defaultCalendarId, accounts, 'write');
         }
 

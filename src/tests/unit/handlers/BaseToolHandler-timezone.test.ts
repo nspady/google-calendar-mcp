@@ -62,11 +62,19 @@ describe('BaseToolHandler.getCalendarTimezone', () => {
     expect(stderr).not.toHaveBeenCalled();
   });
 
-  it('accepts an explicit UTC time zone from the calendar', async () => {
+  it('preserves an explicit UTC time zone from the calendar instead of substituting the host zone', async () => {
     listGet.mockResolvedValue({ data: { timeZone: 'UTC' } });
+    vi.spyOn(handler as any, 'getSystemTimeZone').mockReturnValue('America/Denver');
+    await expect(handler.timezone()).resolves.toBe('UTC');
+    expect(metadataGet).not.toHaveBeenCalled();
+    expect(stderr).not.toHaveBeenCalled();
+  });
+
+  it('preserves an explicit UTC time zone from calendar metadata', async () => {
+    listGet.mockResolvedValue({ data: {} });
     metadataGet.mockResolvedValue({ data: { timeZone: 'UTC' } });
     vi.spyOn(handler as any, 'getSystemTimeZone').mockReturnValue('America/Denver');
-    await expect(handler.timezone()).resolves.toBe('America/Denver');
+    await expect(handler.timezone()).resolves.toBe('UTC');
     expect(stderr).not.toHaveBeenCalled();
   });
 
