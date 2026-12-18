@@ -9,7 +9,7 @@
  * These tests drive the real CalendarRegistry (routing is not stubbed) so the
  * deduplication path cannot mask the bug.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { OAuth2Client } from 'google-auth-library';
 
 const mocks = vi.hoisted(() => ({
@@ -72,6 +72,10 @@ describe('multi-account primary alias fan-out', () => {
         accounts.set('personal', personalClient);
     });
 
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
+
     it('list-events returns both accounts\' primary calendars when calendarId is omitted', async () => {
         const handler = new ListEventsHandler();
         const result = await handler.runTool({}, accounts);
@@ -118,5 +122,93 @@ describe('multi-account primary alias fan-out', () => {
         expect(workMocks.events.list).toHaveBeenCalledWith(expect.objectContaining({ calendarId: emailWork }));
         expect(personalMocks.events.list).not.toHaveBeenCalled();
         expect(parsed.totalCount).toBe(1);
+    });
+
+    it('list-events fans out primary alongside a named calendar without dropping other primaries', async () => {
+        // 'Work' is a named calendar owned by the work account
+        workMocks.calendarList.list.mockResolvedValue({
+            data: {
+                items: [
+                    { id: emailWork, summary: emailWork, summaryOverride: `${emailWork} Primary`, primary: true, accessRole: 'owner' },
+                    { id: 'team-cal-123', summary: 'Work', summaryOverride: 'Work', accessRole: 'writer' }
+                ]
+            }
+        });
+
+        // Two calendars on the work account go through the Google batch endpoint
+        // (fetch), so mock the multipart batch response with one item per part.
+        vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+            ok: true,
+            status: 200,
+            headers: { get: vi.fn() },
+            text: () => Promise.resolve(`--batch_boundary
+Content-Type: application/http
+Content-ID: <item1>
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{"items": [{"id": "evt-work-primary", "summary": "Work standup"}]}
+
+--batch_boundary
+Content-Type: application/http
+Content-ID: <item2>
+
+HTTP/1.1 200 OK
+Content-Type: application/json
+
+{"items": [{"id": "evt-work-team", "summary": "Team sync"}]}
+
+--batch_boundary--`)
+        }));
+
+        const handler = new ListEventsHandler();
+        const result = await handler.runTool({ calendarId: ['primary', 'Work'] }, accounts);
+
+        // The batch request must target both of the work account's calendars,
+        // with the named calendar resolved to its owning account only.
+        const requestBody = vi.mocked(global.fetch).mock.calls[0][1]?.body as string;
+        expect(requestBody).toContain('/calendars/primary/events');
+        expect(requestBody).toContain('/calendars/team-cal-123/events');
+
+        // The personal account's primary still goes through its own events.list call.
+        expect(personalMocks.events.list).toHaveBeenCalledWith(expect.objectContaining({ calendarId: 'primary' }));
+        expect(personalMocks.events.list).toHaveBeenCalledTimes(1);
+
+        const parsed = JSON.parse(result.content[0].text);
+        expect(parsed.totalCount).toBe(3);
+        expect(parsed.events.map((e: { id: string }) => e.id).sort()).toEqual(
+            ['evt-work-primary', 'evt-work-team', 'evt-personal-1'].sort()
+        );
+    });
+
+    it('search-events fans out primary alongside a named calendar without dropping other primaries', async () => {
+        workMocks.calendarList.list.mockResolvedValue({
+            data: {
+                items: [
+                    { id: emailWork, summary: emailWork, summaryOverride: `${emailWork} Primary`, primary: true, accessRole: 'owner' },
+                    { id: 'team-cal-123', summary: 'Work', summaryOverride: 'Work', accessRole: 'writer' }
+                ]
+            }
+        });
+
+        const handler = new SearchEventsHandler();
+        const result = await handler.runTool(
+            {
+                query: 'meeting',
+                timeMin: '2026-01-01T00:00:00Z',
+                timeMax: '2026-12-31T23:59:59Z',
+                calendarId: ['primary', 'Work']
+            },
+            accounts
+        );
+
+        expect(workMocks.events.list).toHaveBeenCalledWith(expect.objectContaining({ calendarId: 'primary', q: 'meeting' }));
+        expect(personalMocks.events.list).toHaveBeenCalledWith(expect.objectContaining({ calendarId: 'primary', q: 'meeting' }));
+        expect(workMocks.events.list).toHaveBeenCalledWith(expect.objectContaining({ calendarId: 'team-cal-123', q: 'meeting' }));
+        expect(personalMocks.events.list).toHaveBeenCalledTimes(1);
+
+        const parsed = JSON.parse(result.content[0].text);
+        expect(parsed.totalCount).toBe(3);
     });
 });

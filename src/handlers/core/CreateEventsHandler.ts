@@ -34,9 +34,14 @@ export class CreateEventsHandler extends BaseToolHandler {
         const defaultAccount = sharedDefaults.account;
         const defaultCalendarId = sharedDefaults.calendarId ?? getDefaultCalendarId();
 
-        // Fail fast: validate default account/OAuth before iterating
+        // Fail fast: validate the shared account/calendar before iterating.
+        // Only needed when at least one event relies on the shared calendarId:
+        // per-event calendarIds are validated individually in the loop, so a
+        // read-only default calendar must not reject a batch whose events all
+        // target calendars the account can write.
+        const anyEventOmitsCalendarId = validArgs.events.some(e => !e.calendarId);
         const hasPerEventAccountOverrides = validArgs.events.some(e => e.account);
-        if (!hasPerEventAccountOverrides) {
+        if (!hasPerEventAccountOverrides && anyEventOmitsCalendarId) {
             // All events will use the shared account — validate it once upfront
             await this.getClientWithAutoSelection(defaultAccount, defaultCalendarId, accounts, 'write');
         }

@@ -12,9 +12,11 @@ export class GetCurrentTimeHandler extends BaseToolHandler {
         // Validate arguments using schema
         const validArgs = args as GetCurrentTimeInput;
 
-        // Use specified account or default to first available account
-        // (get-current-time only needs any authenticated client for timezone lookup)
-        const oauth2Client = this.getClientForAccountOrFirst(args.account, accounts);
+        // Use specified account or default to first available account.
+        // Validation only: the timezone lookup below tries every account until
+        // one can read the calendar, so an unreadable first account doesn't
+        // silently shift the returned time to UTC.
+        this.getClientForAccountOrFirst(args.account, accounts);
         
         const now = new Date();
         
@@ -30,14 +32,10 @@ export class GetCurrentTimeHandler extends BaseToolHandler {
             }
             timezone = validArgs.timeZone;
         } else {
-            try {
-                timezone = await this.getCalendarTimezone(oauth2Client, getDefaultCalendarId());
-                if (timezone === 'UTC') {
-                    const sys = this.getSystemTimeZone();
-                    if (sys !== 'UTC') timezone = sys;
-                }
-            } catch {
-                timezone = this.getSystemTimeZone();
+            timezone = await this.resolveDefaultCalendarTimeZone(getDefaultCalendarId(), accounts);
+            if (timezone === 'UTC') {
+                const sys = this.getSystemTimeZone();
+                if (sys !== 'UTC') timezone = sys;
             }
         }
 

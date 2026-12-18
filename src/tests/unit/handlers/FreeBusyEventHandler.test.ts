@@ -1,7 +1,9 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { FreeBusyEventHandler } from '../../../handlers/core/FreeBusyEventHandler.js';
 import { OAuth2Client } from 'google-auth-library';
 import { CalendarRegistry } from '../../../services/CalendarRegistry.js';
+
+const ENV_KEY = 'GOOGLE_CALENDAR_MCP_DEFAULT_CALENDAR_ID';
 
 // Mock the googleapis module
 vi.mock('googleapis', () => ({
@@ -56,8 +58,18 @@ describe('FreeBusyEventHandler', () => {
     // Mock the getCalendar method
     vi.spyOn(handler as any, 'getCalendar').mockReturnValue(mockCalendar);
 
-    // Mock getCalendarTimezone
-    vi.spyOn(handler as any, 'getCalendarTimezone').mockResolvedValue('America/Los_Angeles');
+    // Keep the suite hermetic when the developer's .env sets a default calendar
+    vi.stubEnv(ENV_KEY, '');
+
+    // Mock the shared timezone resolution used for naive boundaries
+    vi.spyOn(handler as any, 'resolveDefaultCalendarTimeZone').mockImplementation(
+      async (_calendarId: string, _accounts: Map<string, OAuth2Client>, explicit?: string) =>
+        explicit || 'America/Los_Angeles'
+    );
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
   describe('Basic FreeBusy Query', () => {
@@ -213,7 +225,7 @@ describe('FreeBusyEventHandler', () => {
     });
 
     it('should use calendar default timezone when not specified', async () => {
-      const spy = vi.spyOn(handler as any, 'getCalendarTimezone');
+      const spy = vi.spyOn(handler as any, 'resolveDefaultCalendarTimeZone');
       mockCalendar.freebusy.query.mockResolvedValue({ data: { calendars: {} } });
 
       const args = {
@@ -224,7 +236,8 @@ describe('FreeBusyEventHandler', () => {
 
       await handler.runTool(args, mockAccounts);
 
-      expect(spy).toHaveBeenCalledWith(mockOAuth2Client, 'primary');
+      expect(spy.mock.calls[0][0]).toBe('primary');
+      expect(spy.mock.calls[0][1]).toBe(mockAccounts);
       expect(mockCalendar.freebusy.query).toHaveBeenCalledWith({
         requestBody: expect.objectContaining({
           timeZone: 'America/Los_Angeles'
@@ -233,8 +246,8 @@ describe('FreeBusyEventHandler', () => {
     });
 
     it('should fallback to UTC if calendar timezone fails', async () => {
-      // getCalendarTimezone itself catches errors and returns 'UTC'
-      vi.spyOn(handler as any, 'getCalendarTimezone').mockResolvedValue('UTC');
+      // The resolver falls back to UTC when no account can read the calendar
+      vi.spyOn(handler as any, 'resolveDefaultCalendarTimeZone').mockResolvedValue('UTC');
       mockCalendar.freebusy.query.mockResolvedValue({ data: { calendars: {} } });
 
       const args = {
@@ -481,6 +494,60 @@ describe('FreeBusyEventHandler', () => {
       // Both calendars should have results
       expect(response.calendars['work@example.com'].busy).toHaveLength(1);
       expect(response.calendars['family@group.calendar.google.com'].busy).toHaveLength(1);
+    });
+
+    it('resolves the calendar timezone once so every account uses the same window', async () => {
+      const workClient = new OAuth2Client();
+      const personalClient = new OAuth2Client();
+      const multiAccounts = new Map([
+        ['work', workClient],
+        ['personal', personalClient]
+      ]);
+
+      // Restore the real resolver so the lookup runs against per-account mocks
+      vi.spyOn(handler as any, 'resolveDefaultCalendarTimeZone').mockRestore();
+
+      const notFound = () => Object.assign(new Error('Not Found'), { response: { status: 404 } });
+      const workCalendar: any = {
+        calendarList: { get: vi.fn().mockResolvedValue({ data: { timeZone: 'America/New_York' } }) },
+        calendars: { get: vi.fn().mockRejectedValue(notFound()) },
+        freebusy: { query: vi.fn().mockResolvedValue({ data: { calendars: {} } }) }
+      };
+      const personalCalendar: any = {
+        calendarList: { get: vi.fn().mockRejectedValue(notFound()) },
+        calendars: { get: vi.fn().mockRejectedValue(notFound()) },
+        freebusy: { query: vi.fn().mockResolvedValue({ data: { calendars: {} } }) }
+      };
+
+      vi.spyOn(handler as any, 'getCalendar').mockImplementation((client: OAuth2Client) =>
+        client === workClient ? workCalendar : personalCalendar
+      );
+
+      // The family calendar is only queryable through the personal account,
+      // but only the work account can read its time zone metadata.
+      vi.spyOn((handler as any).calendarRegistry, 'resolveCalendarsToAccounts').mockResolvedValue({
+        resolved: new Map([['personal', ['family@group.calendar.google.com']]]),
+        warnings: []
+      });
+
+      vi.stubEnv(ENV_KEY, 'family@group.calendar.google.com');
+
+      const args = {
+        timeMin: '2025-01-15T16:00:00',
+        timeMax: '2025-01-15T17:00:00',
+        calendars: [{ id: 'family@group.calendar.google.com' }]
+      };
+
+      await handler.runTool(args, multiAccounts);
+
+      // The single resolution must land on the zone read via the work account,
+      // not personal's UTC fallback.
+      expect(personalCalendar.freebusy.query).toHaveBeenCalledWith({
+        requestBody: expect.objectContaining({
+          timeZone: 'America/New_York'
+        })
+      });
+      expect(workCalendar.calendarList.get).toHaveBeenCalledWith({ calendarId: 'family@group.calendar.google.com' });
     });
   });
 

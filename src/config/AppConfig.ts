@@ -42,6 +42,8 @@ export interface AppConfig extends ServerConfig {
   credentialsPath?: string;
   tokenPath: string;
   accountMode: string;
+  /** Calendar ID used when a tool call omits `calendarId` (GOOGLE_CALENDAR_MCP_DEFAULT_CALENDAR_ID, else 'primary') */
+  defaultCalendarId: string;
   serviceAccount: ServiceAccountConfig;
   /** Where Calendar API calls go: GOOGLE_CALENDAR_API_BASE_URL, or the public Google origin */
   apiBaseUrl: string;
@@ -81,7 +83,7 @@ export const CONFIG_ENV_VARS: readonly EnvVarDoc[] = [
   { name: 'GOOGLE_CALENDAR_MCP_TOKEN_PATH', defaultValue: '`$XDG_CONFIG_HOME/google-calendar-mcp/tokens.json`', description: 'Custom token storage location' },
   { name: 'XDG_CONFIG_HOME', defaultValue: '`~/.config`', description: 'Base config directory for token storage (ignored if GOOGLE_CALENDAR_MCP_TOKEN_PATH is set)' },
   { name: 'GOOGLE_ACCOUNT_MODE', defaultValue: '`normal`', description: 'Account nickname used for single-account operations and the `auth` command' },
-  { name: 'GOOGLE_CALENDAR_MCP_DEFAULT_CALENDAR_ID', defaultValue: '`primary`', description: 'Calendar ID used when a tool call omits `calendarId`; set it to a calendar the credentials actually own when `primary` is not readable' },
+  { name: 'GOOGLE_CALENDAR_MCP_DEFAULT_CALENDAR_ID', defaultValue: '`primary`', description: 'Calendar ID used when a tool call omits `calendarId`; set it to a calendar the credentials can access (e.g. a shared calendar ID) when the Google `primary` alias is not readable. Its time zone anchors timezone-naive requests. The literal `primary` value still works when passed explicitly' },
   { name: 'ENABLED_TOOLS', cliFlag: '--enable-tools', defaultValue: 'all tools', description: 'Comma-separated list of tools to expose (see Tool Filtering)' },
   { name: 'TRANSPORT', cliFlag: '--transport', defaultValue: '`stdio`', description: 'Transport type: `stdio` or `http`' },
   { name: 'PORT', cliFlag: '--port', defaultValue: '`3000`', description: 'HTTP transport port (1-65535)' },
@@ -209,13 +211,15 @@ function parseBaseUrl(raw: string, name: string): string {
 /**
  * Calendar ID used when a tool call omits `calendarId`.
  *
- * Reads GOOGLE_CALENDAR_MCP_DEFAULT_CALENDAR_ID and falls back to the historical
- * `'primary'` default when the variable is unset or empty, so behavior is unchanged
- * for every deployment that does not set it. Google's literal `'primary'` alias still
- * works as an explicit `calendarId` value regardless of this setting.
+ * Reads GOOGLE_CALENDAR_MCP_DEFAULT_CALENDAR_ID (trimming surrounding whitespace)
+ * and falls back to the historical `'primary'` default when the variable is unset
+ * or blank, so behavior is unchanged for every deployment that does not set it.
+ * Google's literal `'primary'` alias still works as an explicit `calendarId`
+ * value regardless of this setting.
  */
 export function getDefaultCalendarId(env: Env = process.env): string {
-  return envValue(env, 'GOOGLE_CALENDAR_MCP_DEFAULT_CALENDAR_ID') ?? 'primary';
+  const raw = envValue(env, 'GOOGLE_CALENDAR_MCP_DEFAULT_CALENDAR_ID')?.trim();
+  return raw || 'primary';
 }
 
 /** True when NODE_ENV=test (set automatically by vitest). */
@@ -292,6 +296,8 @@ export function loadAppConfig(args: string[], env: Env = process.env): AppConfig
   const oauthRedirectBase = getOAuthRedirectBase(env);
   sources.oauthRedirectBase = oauthRedirectBase ? 'env' : 'default';
   sources.accountMode = env.GOOGLE_ACCOUNT_MODE !== undefined ? 'env' : 'default';
+  const defaultCalendarId = getDefaultCalendarId(env);
+  sources.defaultCalendarId = envValue(env, 'GOOGLE_CALENDAR_MCP_DEFAULT_CALENDAR_ID')?.trim() ? 'env' : 'default';
 
   let accountMode: string;
   try {
@@ -307,6 +313,7 @@ export function loadAppConfig(args: string[], env: Env = process.env): AppConfig
     credentialsPath,
     tokenPath: getSecureTokenPath(env),
     accountMode,
+    defaultCalendarId,
     serviceAccount: Object.freeze(serviceAccount),
     apiBaseUrl,
     oauthRedirectBase,
@@ -334,6 +341,7 @@ export function formatResolvedConfig(config: AppConfig): string {
   lines.push(line('credentials', config.credentialsPath ?? 'package default (gcp-oauth.keys.json)', 'credentialsPath'));
   lines.push(line('tokenPath', config.tokenPath, 'tokenPath'));
   lines.push(line('accountMode', config.accountMode, 'accountMode'));
+  lines.push(line('defaultCalendarId', config.defaultCalendarId, 'defaultCalendarId'));
   if (config.isTest) {
     lines.push('  NODE_ENV=test: startup authentication skipped');
   }

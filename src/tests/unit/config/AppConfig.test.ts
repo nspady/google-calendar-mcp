@@ -23,6 +23,7 @@ describe('loadAppConfig', () => {
     expect(config.apiBaseUrl).toBe('https://www.googleapis.com');
     expect(config.oauthRedirectBase).toBeUndefined();
     expect(config.isTest).toBe(false);
+    expect(config.defaultCalendarId).toBe('primary');
     expect(config.sources.transport).toBe('default');
     expect(config.sources.port).toBe('default');
     expect(config.sources.oauthRedirectBase).toBe('default');
@@ -167,6 +168,10 @@ describe('formatResolvedConfig', () => {
     expect(output).toContain('port: 4000 (env)');
     expect(output).toContain('host: 127.0.0.1 (default)');
     expect(output).toContain('accountMode: normal (default)');
+    expect(output).toContain('defaultCalendarId: primary (default)');
+
+    const envOutput = formatResolvedConfig(loadAppConfig([], baseEnv({ GOOGLE_CALENDAR_MCP_DEFAULT_CALENDAR_ID: 'family@group.calendar.google.com' })));
+    expect(envOutput).toContain('defaultCalendarId: family@group.calendar.google.com (env)');
   });
 
   it('omits HTTP-only settings for stdio', () => {
@@ -187,6 +192,15 @@ describe('getDefaultCalendarId', () => {
   it('returns the configured calendar ID', () => {
     expect(getDefaultCalendarId({ GOOGLE_CALENDAR_MCP_DEFAULT_CALENDAR_ID: 'unit-test-calendar@group.calendar.google.com' }))
       .toBe('unit-test-calendar@group.calendar.google.com');
+  });
+
+  it('treats a whitespace-only value as unset', () => {
+    expect(getDefaultCalendarId({ GOOGLE_CALENDAR_MCP_DEFAULT_CALENDAR_ID: '   ' })).toBe('primary');
+  });
+
+  it('trims surrounding whitespace from the configured value', () => {
+    expect(getDefaultCalendarId({ GOOGLE_CALENDAR_MCP_DEFAULT_CALENDAR_ID: ' family@group.calendar.google.com ' }))
+      .toBe('family@group.calendar.google.com');
   });
 });
 

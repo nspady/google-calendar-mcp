@@ -13,7 +13,7 @@ describe('GetCurrentTimeHandler', () => {
     it('should return current time without timezone parameter using primary calendar timezone', async () => {
       const handler = new GetCurrentTimeHandler();
       // Mock calendar timezone to avoid real API calls in unit tests
-      const spy = vi.spyOn(GetCurrentTimeHandler.prototype as any, 'getCalendarTimezone').mockResolvedValue('America/Los_Angeles');
+      const spy = vi.spyOn(GetCurrentTimeHandler.prototype as any, 'resolveDefaultCalendarTimeZone').mockResolvedValue('America/Los_Angeles');
       const result = await handler.runTool({}, mockAccounts);
       
       expect(result.content).toHaveLength(1);
@@ -109,7 +109,7 @@ describe('GetCurrentTimeHandler', () => {
   describe('output format', () => {
     it('should include all required fields in response without timezone', async () => {
       const handler = new GetCurrentTimeHandler();
-      const spy = vi.spyOn(GetCurrentTimeHandler.prototype as any, 'getCalendarTimezone').mockResolvedValue('America/Los_Angeles');
+      const spy = vi.spyOn(GetCurrentTimeHandler.prototype as any, 'resolveDefaultCalendarTimeZone').mockResolvedValue('America/Los_Angeles');
       const result = await handler.runTool({}, mockAccounts);
       const response = JSON.parse(result.content[0].text as string);
 

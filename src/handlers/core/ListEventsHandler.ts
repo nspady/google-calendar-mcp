@@ -41,16 +41,25 @@ export class ListEventsHandler extends BaseToolHandler {
         // 'primary' is a per-account alias, not a calendar name: fan it out to every
         // selected account instead of routing it through the registry, whose deduplication
         // resolves the alias to a single account and would drop the others' primaries.
-        if (selectedAccounts.size > 1 && calendarNamesOrIds.length === 1 && calendarNamesOrIds[0] === 'primary') {
-            accountCalendarMap = new Map(Array.from(selectedAccounts.keys(), (accountId) => [accountId, ['primary']]));
-        } else if (selectedAccounts.size > 1) {
-            // Multi-account: route calendars to their owning accounts using CalendarRegistry
-            const { resolved, warnings } = await this.calendarRegistry.resolveCalendarsToAccounts(
-                calendarNamesOrIds,
-                selectedAccounts
-            );
-            accountCalendarMap = resolved;
-            resolutionWarnings.push(...warnings);
+        // Named calendars alongside 'primary' are still routed to their owning accounts.
+        if (selectedAccounts.size > 1) {
+            const wantsPrimary = calendarNamesOrIds.includes('primary');
+            const namedCalendars = calendarNamesOrIds.filter(c => c !== 'primary');
+            accountCalendarMap = wantsPrimary
+                ? new Map(Array.from(selectedAccounts.keys(), (accountId) => [accountId, ['primary']]))
+                : new Map();
+            if (namedCalendars.length > 0) {
+                // Multi-account: route named calendars to their owning accounts
+                const { resolved, warnings } = await this.calendarRegistry.resolveCalendarsToAccounts(
+                    namedCalendars,
+                    selectedAccounts
+                );
+                resolutionWarnings.push(...warnings);
+                for (const [accountId, calIds] of resolved) {
+                    const existing = accountCalendarMap.get(accountId) || [];
+                    accountCalendarMap.set(accountId, [...existing, ...calIds.filter(c => !existing.includes(c))]);
+                }
+            }
 
             // If no calendars could be resolved on any account, throw error
             if (accountCalendarMap.size === 0) {
