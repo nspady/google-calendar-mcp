@@ -1,10 +1,12 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { CreateEventsHandler } from '../../../handlers/core/CreateEventsHandler.js';
 import { OAuth2Client } from 'google-auth-library';
 import { GaxiosError } from 'gaxios';
 import { McpError, ErrorCode } from '@modelcontextprotocol/sdk/types.js';
 import { CalendarRegistry } from '../../../services/CalendarRegistry.js';
 import { isValidEventId } from '../../../utils/event-id-validator.js';
+
+const ENV_KEY = 'GOOGLE_CALENDAR_MCP_DEFAULT_CALENDAR_ID';
 
 // Mock the googleapis module
 vi.mock('googleapis', () => ({
@@ -68,12 +70,20 @@ describe('CreateEventsHandler', () => {
 
     vi.spyOn(handler as any, 'getCalendar').mockReturnValue(mockCalendar);
     vi.spyOn(handler as any, 'getCalendarTimezone').mockResolvedValue('America/Los_Angeles');
+
+    // Keep the suite hermetic when the developer's .env sets a default calendar
+    vi.stubEnv(ENV_KEY, '');
+
     vi.spyOn(handler as any, 'getClientWithAutoSelection').mockResolvedValue({
       client: mockOAuth2Client,
       accountId: 'test',
       calendarId: 'primary',
       wasAutoSelected: true
     });
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
   describe('Happy Path', () => {
@@ -619,6 +629,28 @@ describe('CreateEventsHandler', () => {
       // No pre-validation call — only the in-loop call
       expect(getClientSpy).toHaveBeenCalledTimes(1);
       expect(getClientSpy.mock.calls[0][0]).toBe('work');
+    });
+
+    it('skips shared-default pre-validation when every event carries its own calendarId', async () => {
+      const getClientSpy = vi.spyOn(handler as any, 'getClientWithAutoSelection');
+      mockCalendar.events.insert.mockResolvedValue({ data: makeMockEvent() });
+
+      const args = {
+        account: 'test',
+        calendarId: 'readonly-default-cal',
+        events: [
+          { summary: 'Event 1', calendarId: 'writable-cal-1', start: '2025-06-15T09:00:00', end: '2025-06-15T10:00:00' },
+          { summary: 'Event 2', calendarId: 'writable-cal-2', start: '2025-06-15T10:00:00', end: '2025-06-15T11:00:00' },
+        ]
+      };
+
+      const result = await handler.runTool(args, mockAccounts);
+      const response = JSON.parse(result.content[0].text);
+
+      // The read-only shared default must not be pre-validated (or rejected)
+      // when no event relies on it
+      expect(getClientSpy.mock.calls.every(call => call[1] !== 'readonly-default-cal')).toBe(true);
+      expect(response.totalCreated).toBe(2);
     });
 
     it('should fail fast when shared account is invalid', async () => {

@@ -159,7 +159,9 @@ case; it is only needed if you want the service account to act *as* a user.
   invite attendees without Domain-Wide Delegation of Authority"*. Everything else —
   creating, updating, deleting, searching, free/busy — works normally.
 - **`calendarId` must be explicit.** `primary` refers to the service account's own,
-  empty calendar; pass the calendar's address (e.g. `you@gmail.com`) instead.
+  empty calendar; pass the calendar's address (e.g. `you@gmail.com`) instead. Or set
+  `GOOGLE_CALENDAR_MCP_DEFAULT_CALENDAR_ID` so tool calls that omit `calendarId`
+  target the shared calendar without repeating its address.
 - **`list-calendars` returns nothing.** A calendar shared with a service account does not
   appear in its `calendarList` unless explicitly added. Address calendars by id.
 
@@ -328,6 +330,7 @@ CLI flags take precedence over environment variables. Malformed values (for exam
 | `GOOGLE_CALENDAR_MCP_TOKEN_PATH` |  | `$XDG_CONFIG_HOME/google-calendar-mcp/tokens.json` | Custom token storage location |
 | `XDG_CONFIG_HOME` |  | `~/.config` | Base config directory for token storage (ignored if GOOGLE_CALENDAR_MCP_TOKEN_PATH is set) |
 | `GOOGLE_ACCOUNT_MODE` |  | `normal` | Account nickname used for single-account operations and the `auth` command |
+| `GOOGLE_CALENDAR_MCP_DEFAULT_CALENDAR_ID` |  | `primary` | Calendar ID used when a tool call omits `calendarId` (`list-events`, `search-events`, `create-events`, `get-freebusy`, and the `daily-agenda-brief` / `find-and-book-meeting` prompts). Set it to a calendar the credentials can access (e.g. a shared calendar ID) when the Google `primary` alias is not readable; its time zone anchors timezone-naive requests (`get-current-time`, `get-freebusy`). The literal `primary` value still works when passed explicitly |
 | `ENABLED_TOOLS` | `--enable-tools` | all tools | Comma-separated list of tools to expose (see Tool Filtering) |
 | `TRANSPORT` | `--transport` | `stdio` | Transport type: `stdio` or `http` |
 | `PORT` | `--port` | `3000` | HTTP transport port (1-65535) |

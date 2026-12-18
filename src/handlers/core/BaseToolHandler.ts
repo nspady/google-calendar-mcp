@@ -517,12 +517,13 @@ Original error: ${errorMessage}`
     }
 
     /**
-     * Gets the default timezone for a calendar, falling back to UTC if not available.
+     * Gets the default timezone for a calendar.
      *
-     * A calendar with no timeZone field, or one missing from the account's calendar list
-     * (403/404, e.g. a calendar shared by ID), falls back to UTC. Other failures (timeouts,
-     * rate limits, 5xx) also fall back on read paths, with a stderr warning, but throw on
-     * write paths so an event is never written at a silently shifted time.
+     * Tries the account's calendar list first, then the calendar metadata endpoint,
+     * which works for calendars shared by ID that are absent from the list. A
+     * calendar with no timeZone field falls back to UTC. Other failures (timeouts,
+     * rate limits, 5xx) also fall back on read paths, with a stderr warning, but
+     * throw on write paths so an event is never written at a silently shifted time.
      * @param client OAuth2Client
      * @param calendarId Calendar ID
      * @param operation 'write' when the result determines a stored event time
@@ -538,6 +539,14 @@ Original error: ${errorMessage}`
             const response = await calendar.calendarList.get({ calendarId });
             return response.data?.timeZone || 'UTC';
         } catch (error) {
+            // A calendar can be readable yet absent from the account's calendar list
+            // (e.g. shared by ID with a service account, which only sees calendars
+            // explicitly added to its list): the calendar metadata endpoint still
+            // exposes its time zone, so try that before giving up on UTC.
+            const metadataTimezone = await this.tryGetCalendarMetadataTimezone(client, calendarId);
+            if (metadataTimezone) {
+                return metadataTimezone;
+            }
             if (operation === 'write' && !isCalendarNotAccessibleError(error)) {
                 this.handleGoogleApiError(error);
             }
@@ -545,6 +554,75 @@ Original error: ${errorMessage}`
             process.stderr.write(`Could not read time zone for calendar "${calendarId}" (${reason}); using UTC\n`);
             return 'UTC';
         }
+    }
+
+    /**
+     * Reads a calendar's time zone from the calendar metadata endpoint, which works
+     * for calendars that are not present in the account's calendar list. Returns null
+     * when the metadata is unavailable; never throws.
+     */
+    private async tryGetCalendarMetadataTimezone(client: OAuth2Client, calendarId: string): Promise<string | null> {
+        try {
+            const calendar = this.getCalendar(client);
+            const response = await calendar.calendars.get({ calendarId });
+            return response.data?.timeZone || null;
+        } catch {
+            return null;
+        }
+    }
+
+    /**
+     * Resolves the timezone used when the caller did not pass an explicit timeZone,
+     * so that every account in a multi-account request interprets naive datetime
+     * boundaries against the same calendar.
+     *
+     * Tries each account in sorted order until one can read the calendar's time
+     * zone (calendar list first, then the metadata endpoint). An explicit
+     * timeZone always wins. If no account can read the requested calendar, falls
+     * back to 'primary', and finally to 'UTC'.
+     * @param calendarId Calendar ID whose time zone should anchor the request
+     * @param accounts Selected accounts to try
+     * @param explicitTimeZone Caller-supplied timeZone, if any
+     * @returns Timezone string (IANA format)
+     */
+    protected async resolveDefaultCalendarTimeZone(
+        calendarId: string,
+        accounts: Map<string, OAuth2Client>,
+        explicitTimeZone?: string
+    ): Promise<string> {
+        if (explicitTimeZone) {
+            return explicitTimeZone;
+        }
+        const accountIds = Array.from(accounts.keys()).sort();
+        const targets = calendarId === 'primary' ? ['primary'] : [calendarId, 'primary'];
+        for (const target of targets) {
+            for (const accountId of accountIds) {
+                const client = accounts.get(accountId)!;
+                const timeZone = await this.tryGetReadableTimeZone(client, target);
+                if (timeZone !== null) {
+                    return timeZone;
+                }
+            }
+        }
+        return 'UTC';
+    }
+
+    /**
+     * Strict variant of getCalendarTimezone for resolution across accounts: returns
+     * null (instead of falling back to 'UTC') when no endpoint exposes the time zone,
+     * so the caller can try the next account or target. Never throws.
+     */
+    private async tryGetReadableTimeZone(client: OAuth2Client, calendarId: string): Promise<string | null> {
+        try {
+            const calendar = this.getCalendar(client);
+            const response = await calendar.calendarList.get({ calendarId });
+            if (response.data?.timeZone) {
+                return response.data.timeZone;
+            }
+        } catch {
+            // Fall through to the metadata endpoint
+        }
+        return this.tryGetCalendarMetadataTimezone(client, calendarId);
     }
 
     /**

@@ -7,6 +7,7 @@ import { FreeBusyResponse, BusySlot } from '../../types/structured-responses.js'
 import { createStructuredResponse } from '../../utils/response-builder.js';
 import { McpError, ErrorCode } from '@modelcontextprotocol/sdk/types.js';
 import { convertToRFC3339 } from '../../utils/datetime.js';
+import { getDefaultCalendarId } from '../../config/AppConfig.js';
 
 interface FreeBusyCalendarResult {
   busy: BusySlot[];
@@ -27,8 +28,21 @@ export class FreeBusyEventHandler extends BaseToolHandler {
     // Get clients for specified accounts (or all if not specified)
     const selectedAccounts = this.getClientsForAccounts(args.account, accounts);
 
+    // Resolve the timezone once so every account interprets the naive
+    // boundaries against the same calendar (explicit timeZone wins). Per-account
+    // lookup would let an account that cannot read the calendar silently query
+    // a shifted window (e.g. UTC instead of the calendar's zone).
+    const resolvedTimeZone = await this.resolveDefaultCalendarTimeZone(
+      getDefaultCalendarId(),
+      selectedAccounts,
+      validArgs.timeZone
+    );
+
     // Query freebusy from all selected accounts and merge results
-    const mergedCalendars = await this.queryFreeBusyMultiAccount(selectedAccounts, validArgs);
+    const mergedCalendars = await this.queryFreeBusyMultiAccount(selectedAccounts, {
+      ...validArgs,
+      timeZone: resolvedTimeZone
+    });
 
     const response: FreeBusyResponse = {
       timeMin: validArgs.timeMin,
@@ -145,10 +159,12 @@ export class FreeBusyEventHandler extends BaseToolHandler {
 
       // Determine timezone with correct precedence:
       // 1. Explicit timeZone parameter (highest priority)
-      // 2. Primary calendar's default timezone (fallback)
-      // 3. UTC if calendar timezone retrieval fails
-      // getCalendarTimezone falls back to UTC (with a stderr warning) on read paths
-      const timezone = args.timeZone || await this.getCalendarTimezone(client, 'primary');
+      // 2. Default calendar's timezone, resolved once across all accounts in
+      //    runTool (resolveDefaultCalendarTimeZone) so every account queries the
+      //    same window
+      // 3. UTC if no account can read the calendar's timezone
+      // The default calendar is GOOGLE_CALENDAR_MCP_DEFAULT_CALENDAR_ID, else 'primary'
+      const timezone = args.timeZone || await this.getCalendarTimezone(client, getDefaultCalendarId());
 
       // Convert time boundaries to RFC3339 format for Google Calendar API
       // This handles both timezone-aware and timezone-naive datetime strings

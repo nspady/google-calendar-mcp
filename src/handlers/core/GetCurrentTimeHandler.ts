@@ -4,6 +4,7 @@ import { BaseToolHandler } from "./BaseToolHandler.js";
 import { GetCurrentTimeInput } from "../../tools/registry.js";
 import { createStructuredResponse } from "../../utils/response-builder.js";
 import { isValidTimeZone } from "../../utils/datetime.js";
+import { getDefaultCalendarId } from "../../config/AppConfig.js";
 import { GetCurrentTimeResponse } from "../../types/structured-responses.js";
 
 export class GetCurrentTimeHandler extends BaseToolHandler {
@@ -11,13 +12,16 @@ export class GetCurrentTimeHandler extends BaseToolHandler {
         // Validate arguments using schema
         const validArgs = args as GetCurrentTimeInput;
 
-        // Use specified account or default to first available account
-        // (get-current-time only needs any authenticated client for timezone lookup)
-        const oauth2Client = this.getClientForAccountOrFirst(args.account, accounts);
+        // Use specified account or default to first available account.
+        // Validation only: the timezone lookup below tries every account until
+        // one can read the calendar, so an unreadable first account doesn't
+        // silently shift the returned time to UTC.
+        this.getClientForAccountOrFirst(args.account, accounts);
         
         const now = new Date();
         
-        // If no timezone provided, use the primary Google Calendar's default timezone
+        // If no timezone provided, use the default calendar's default timezone
+        // (GOOGLE_CALENDAR_MCP_DEFAULT_CALENDAR_ID, falling back to 'primary')
         let timezone: string;
         if (validArgs.timeZone) {
             if (!isValidTimeZone(validArgs.timeZone)) {
@@ -28,14 +32,10 @@ export class GetCurrentTimeHandler extends BaseToolHandler {
             }
             timezone = validArgs.timeZone;
         } else {
-            try {
-                timezone = await this.getCalendarTimezone(oauth2Client, 'primary');
-                if (timezone === 'UTC') {
-                    const sys = this.getSystemTimeZone();
-                    if (sys !== 'UTC') timezone = sys;
-                }
-            } catch {
-                timezone = this.getSystemTimeZone();
+            timezone = await this.resolveDefaultCalendarTimeZone(getDefaultCalendarId(), accounts);
+            if (timezone === 'UTC') {
+                const sys = this.getSystemTimeZone();
+                if (sys !== 'UTC') timezone = sys;
             }
         }
 

@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi, afterEach } from 'vitest';
 import { McpError, ErrorCode } from '@modelcontextprotocol/sdk/types.js';
 
+const FAMILY_CAL = 'configured-default-calendar@group.calendar.google.com';
+
 const state = vi.hoisted(() => ({
   mcpServerConfig: undefined as any,
   mcpServerInstance: undefined as any,
@@ -448,6 +450,7 @@ describe('GoogleCalendarMcpServer', () => {
     });
 
     it('find-and-book-meeting uses defaults for optional args', async () => {
+      vi.stubEnv('GOOGLE_CALENDAR_MCP_DEFAULT_CALENDAR_ID', '');
       const callback = await initAndGetPromptCallback('find-and-book-meeting');
       const result = await callback({
         title: 'Sync',
@@ -459,6 +462,29 @@ describe('GoogleCalendarMcpServer', () => {
 
       expect(text).toContain('primary');
       expect(text).toContain('none specified');
+    });
+
+    it('daily-agenda-brief embeds the configured default calendar', async () => {
+      vi.stubEnv('GOOGLE_CALENDAR_MCP_DEFAULT_CALENDAR_ID', FAMILY_CAL);
+      const callback = await initAndGetPromptCallback('daily-agenda-brief');
+      const result = await callback({});
+      const text = result.messages[0].content.text;
+
+      expect(text).toContain(FAMILY_CAL);
+    });
+
+    it('find-and-book-meeting embeds the configured default calendar', async () => {
+      vi.stubEnv('GOOGLE_CALENDAR_MCP_DEFAULT_CALENDAR_ID', FAMILY_CAL);
+      const callback = await initAndGetPromptCallback('find-and-book-meeting');
+      const result = await callback({
+        title: 'Sync',
+        durationMinutes: 30,
+        windowStart: '2026-03-10T09:00:00',
+        windowEnd: '2026-03-10T17:00:00'
+      });
+      const text = result.messages[0].content.text;
+
+      expect(text).toContain(FAMILY_CAL);
     });
   });
 
@@ -547,5 +573,6 @@ describe('GoogleCalendarMcpServer', () => {
 
   afterEach(() => {
     process.env.NODE_ENV = originalEnv;
+    vi.unstubAllEnvs();
   });
 });

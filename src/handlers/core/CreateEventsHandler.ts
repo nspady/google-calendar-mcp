@@ -7,6 +7,7 @@ import { BaseToolHandler } from "./BaseToolHandler.js";
 import type { calendar_v3 } from 'googleapis';
 import { createTimeObject, usesFallbackTimeZone } from "../../utils/datetime.js";
 import { createStructuredResponse } from "../../utils/response-builder.js";
+import { getDefaultCalendarId } from "../../config/AppConfig.js";
 import { CreateEventsResponse, convertGoogleEventToStructured, StructuredEvent } from "../../types/structured-responses.js";
 
 const mayExist = (eventId: string) =>
@@ -31,11 +32,16 @@ export class CreateEventsHandler extends BaseToolHandler {
 
         // Pre-validate shared defaults: resolve account and calendar once before the loop
         const defaultAccount = sharedDefaults.account;
-        const defaultCalendarId = sharedDefaults.calendarId ?? 'primary';
+        const defaultCalendarId = sharedDefaults.calendarId ?? getDefaultCalendarId();
 
-        // Fail fast: validate default account/OAuth before iterating
+        // Fail fast: validate the shared account/calendar before iterating.
+        // Only needed when at least one event relies on the shared calendarId:
+        // per-event calendarIds are validated individually in the loop, so a
+        // read-only default calendar must not reject a batch whose events all
+        // target calendars the account can write.
+        const anyEventOmitsCalendarId = validArgs.events.some(e => !e.calendarId);
         const hasPerEventAccountOverrides = validArgs.events.some(e => e.account);
-        if (!hasPerEventAccountOverrides) {
+        if (!hasPerEventAccountOverrides && anyEventOmitsCalendarId) {
             // All events will use the shared account — validate it once upfront
             await this.getClientWithAutoSelection(defaultAccount, defaultCalendarId, accounts, 'write');
         }
@@ -58,7 +64,7 @@ export class CreateEventsHandler extends BaseToolHandler {
 
             // Merge shared defaults with per-event overrides
             const account = eventInput.account ?? sharedDefaults.account;
-            const calendarId = eventInput.calendarId ?? sharedDefaults.calendarId ?? 'primary';
+            const calendarId = eventInput.calendarId ?? sharedDefaults.calendarId ?? getDefaultCalendarId();
             const timeZone = eventInput.timeZone ?? sharedDefaults.timeZone;
             const sendUpdates = eventInput.sendUpdates ?? sharedDefaults.sendUpdates;
 

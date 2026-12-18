@@ -1,13 +1,14 @@
 import { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { OAuth2Client } from "google-auth-library";
 import { BaseToolHandler } from "./BaseToolHandler.js";
+import { getDefaultCalendarId } from "../../config/AppConfig.js";
 import { BatchRequestHandler } from "./BatchRequestHandler.js";
 import { buildListFieldMask } from "../../utils/field-mask-builder.js";
 import { createStructuredResponse } from "../../utils/response-builder.js";
 import { ListEventsResponse, StructuredEvent, convertGoogleEventToStructured, ExtendedEvent } from "../../types/structured-responses.js";
 
 interface ListEventsArgs {
-  calendarId: string | string[];
+  calendarId?: string | string[];
   timeMin?: string;
   timeMax?: string;
   timeZone?: string;
@@ -24,8 +25,12 @@ export class ListEventsHandler extends BaseToolHandler {
         const partialFailures: Array<{ accountId: string; reason: string }> = [];
         const resolutionWarnings: string[] = [];
 
-        // Normalize calendarId to always be an array for consistent processing
-        const calendarNamesOrIds = Array.isArray(args.calendarId)
+        // Normalize calendarId to always be an array for consistent processing.
+        // Omitted calendarId resolves to the configured default calendar
+        // (GOOGLE_CALENDAR_MCP_DEFAULT_CALENDAR_ID, falling back to 'primary').
+        const calendarNamesOrIds = args.calendarId === undefined
+            ? [getDefaultCalendarId()]
+            : Array.isArray(args.calendarId)
             ? args.calendarId
             : [args.calendarId];
 
@@ -33,14 +38,28 @@ export class ListEventsHandler extends BaseToolHandler {
         // This prevents "calendar not found" errors when a calendar only exists on some accounts
         let accountCalendarMap: Map<string, string[]>;
 
+        // 'primary' is a per-account alias, not a calendar name: fan it out to every
+        // selected account instead of routing it through the registry, whose deduplication
+        // resolves the alias to a single account and would drop the others' primaries.
+        // Named calendars alongside 'primary' are still routed to their owning accounts.
         if (selectedAccounts.size > 1) {
-            // Multi-account: route calendars to their owning accounts using CalendarRegistry
-            const { resolved, warnings } = await this.calendarRegistry.resolveCalendarsToAccounts(
-                calendarNamesOrIds,
-                selectedAccounts
-            );
-            accountCalendarMap = resolved;
-            resolutionWarnings.push(...warnings);
+            const wantsPrimary = calendarNamesOrIds.includes('primary');
+            const namedCalendars = calendarNamesOrIds.filter(c => c !== 'primary');
+            accountCalendarMap = wantsPrimary
+                ? new Map(Array.from(selectedAccounts.keys(), (accountId) => [accountId, ['primary']]))
+                : new Map();
+            if (namedCalendars.length > 0) {
+                // Multi-account: route named calendars to their owning accounts
+                const { resolved, warnings } = await this.calendarRegistry.resolveCalendarsToAccounts(
+                    namedCalendars,
+                    selectedAccounts
+                );
+                resolutionWarnings.push(...warnings);
+                for (const [accountId, calIds] of resolved) {
+                    const existing = accountCalendarMap.get(accountId) || [];
+                    accountCalendarMap.set(accountId, [...existing, ...calIds.filter(c => !existing.includes(c))]);
+                }
+            }
 
             // If no calendars could be resolved on any account, throw error
             if (accountCalendarMap.size === 0) {
