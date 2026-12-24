@@ -24,11 +24,17 @@ const SECURITY_HEADERS = {
 // Maximum number of concurrent HTTP sessions.
 const MAX_SESSIONS = 128;
 
+// Maximum request body size in bytes (prevent DoS).
+const MAX_REQUEST_SIZE = 10 * 1024 * 1024; // 10MB limit
+
 /**
  * Signals that the request body was empty or not valid JSON, so the caller can
  * map it to a JSON-RPC parse error (-32700) instead of a generic 500.
  */
 class RequestBodyParseError extends Error {}
+
+/** Signals that the request body exceeded MAX_REQUEST_SIZE while being read. */
+class RequestBodyTooLargeError extends Error {}
 
 
 /**
@@ -149,7 +155,18 @@ export class HttpTransportHandler {
   private parseRequestBody(req: http.IncomingMessage, allowEmpty = true): Promise<any> {
     return new Promise((resolve, reject) => {
       let body = '';
-      req.on('data', chunk => body += chunk.toString());
+      let receivedBytes = 0;
+      req.on('data', chunk => {
+        // Chunked requests carry no Content-Length, so count the actual bytes.
+        // Past the limit, the rest of the body is discarded instead of buffered.
+        receivedBytes += chunk.length;
+        if (receivedBytes > MAX_REQUEST_SIZE) {
+          body = '';
+          reject(new RequestBodyTooLargeError('Request size exceeds maximum allowed size'));
+          return;
+        }
+        body += chunk.toString();
+      });
       req.on('end', () => {
         if (!body) {
           if (allowEmpty) {
@@ -168,6 +185,14 @@ export class HttpTransportHandler {
       });
       req.on('error', reject);
     });
+  }
+
+  private sendPayloadTooLarge(res: http.ServerResponse): void {
+    res.writeHead(413, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({
+      error: 'Payload Too Large',
+      message: 'Request size exceeds maximum allowed size'
+    }));
   }
 
   private writeJsonRpcError(res: http.ServerResponse, status: number, code: number, message: string): void {
@@ -203,15 +228,11 @@ export class HttpTransportHandler {
         return;
       }
 
-      // Basic request size limiting (prevent DoS)
+      // Reject early when the declared size is over the limit; parseRequestBody
+      // enforces the same limit on the bytes actually received
       const contentLength = parseInt(req.headers['content-length'] || '0', 10);
-      const maxRequestSize = 10 * 1024 * 1024; // 10MB limit
-      if (contentLength > maxRequestSize) {
-        res.writeHead(413, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({
-          error: 'Payload Too Large',
-          message: 'Request size exceeds maximum allowed size'
-        }));
+      if (contentLength > MAX_REQUEST_SIZE) {
+        this.sendPayloadTooLarge(res);
         return;
       }
 
@@ -324,6 +345,10 @@ export class HttpTransportHandler {
             accountId
           }));
         } catch (error) {
+          if (error instanceof RequestBodyTooLargeError) {
+            this.sendPayloadTooLarge(res);
+            return;
+          }
           this.sendServerError(res, 'Failed to initiate OAuth flow', error);
         }
         return;
@@ -495,6 +520,10 @@ export class HttpTransportHandler {
           } catch (error) {
             if (error instanceof RequestBodyParseError) {
               this.writeJsonRpcError(res, 400, -32700, 'Parse error: Invalid JSON in request body');
+              return;
+            }
+            if (error instanceof RequestBodyTooLargeError) {
+              this.sendPayloadTooLarge(res);
               return;
             }
             throw error;
