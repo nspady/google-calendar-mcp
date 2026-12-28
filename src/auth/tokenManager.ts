@@ -91,6 +91,7 @@ export class TokenManager {
   private tokenPath: string;
   private accountMode: string;
   private accounts: Map<string, OAuth2Client> = new Map();
+  private sharedClientAccountId: string | null = null;
   private credentials: {
     clientId: string;
     clientSecret: string;
@@ -355,6 +356,7 @@ export class TokenManager {
       }
 
       this.oauth2Client.setCredentials(tokens);
+      this.sharedClientAccountId = this.accountMode.toLowerCase();
       process.stderr.write(`Loaded tokens for ${this.accountMode} account\n`);
       return true;
     } catch (error: unknown) {
@@ -465,6 +467,7 @@ export class TokenManager {
           await this.writeTokenFile(multiAccountTokens);
         });
         this.oauth2Client.setCredentials(tokens);
+        this.sharedClientAccountId = this.accountMode.toLowerCase();
         process.stderr.write(`Tokens saved successfully for ${this.accountMode} account to: ${this.tokenPath}\n`);
     } catch (error: unknown) {
         process.stderr.write(`Error saving tokens for ${this.accountMode} account: ${error}\n`);
@@ -475,6 +478,7 @@ export class TokenManager {
   async clearTokens(): Promise<void> {
     try {
       this.oauth2Client.setCredentials({}); // Clear in memory
+      this.sharedClientAccountId = null;
 
       // Wrap entire read-modify-write in the queue to prevent race conditions
       await this.enqueueTokenWrite(async () => {
@@ -531,6 +535,7 @@ export class TokenManager {
         throw new LastAccountRemovalError();
       }
 
+      const removedTokens = multiAccountTokens[normalizedId];
       delete multiAccountTokens[normalizedId];
 
       // If no accounts left, delete the entire file
@@ -544,7 +549,27 @@ export class TokenManager {
 
       // Remove from in-memory accounts map if present
       this.accounts.delete(normalizedId);
+
+      // Clear the shared OAuth client if it holds the removed account's credentials
+      if (this.sharedClientAccountId === normalizedId || this.credentialsMatch(removedTokens)) {
+        this.oauth2Client.setCredentials({});
+        this.sharedClientAccountId = null;
+      }
     });
+  }
+
+  private credentialsMatch(removedTokens: CachedCredentials): boolean {
+    const current = this.oauth2Client.credentials;
+    if (!current) {
+      return false;
+    }
+    if (removedTokens.refresh_token && current.refresh_token === removedTokens.refresh_token) {
+      return true;
+    }
+    if (removedTokens.access_token && current.access_token === removedTokens.access_token) {
+      return true;
+    }
+    return false;
   }
 
   // Method to switch to a different account (supports arbitrary account IDs)
