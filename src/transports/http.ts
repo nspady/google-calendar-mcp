@@ -3,7 +3,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import http from "http";
 import { randomUUID } from "node:crypto";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
-import { TokenManager } from "../auth/tokenManager.js";
+import { TokenManager, AccountNotFoundError, LastAccountRemovalError } from "../auth/tokenManager.js";
 import { CalendarRegistry } from "../services/CalendarRegistry.js";
 import { OAuthStateStore } from "../auth/oauthStateStore.js";
 import { renderAuthSuccess, renderAuthError, loadWebFile } from "../web/templates.js";
@@ -413,7 +413,7 @@ export class HttpTransportHandler {
 
       // DELETE /api/accounts/:id - Remove account
       if (req.method === 'DELETE' && req.url?.startsWith('/api/accounts/')) {
-        const accountId = req.url.substring('/api/accounts/'.length);
+        const accountId = req.url.substring('/api/accounts/'.length).toLowerCase();
 
         try {
           await this.validateAccountId(accountId);
@@ -423,14 +423,7 @@ export class HttpTransportHandler {
         }
 
         try {
-          // Switch to account and clear tokens
-          const originalMode = this.tokenManager.getAccountMode();
-          try {
-            this.tokenManager.setAccountMode(accountId);
-            await this.tokenManager.clearTokens();
-          } finally {
-            this.tokenManager.setAccountMode(originalMode);
-          }
+          await this.tokenManager.removeAccount(accountId, { preventLastAccount: true });
 
           // Invalidate calendar registry cache since accounts changed
           CalendarRegistry.getInstance().clearCache();
@@ -442,6 +435,22 @@ export class HttpTransportHandler {
             message: 'Account removed successfully'
           }));
         } catch (error) {
+          if (error instanceof AccountNotFoundError) {
+            res.writeHead(404, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({
+              error: 'Account not found',
+              message: error.message
+            }));
+            return;
+          }
+          if (error instanceof LastAccountRemovalError) {
+            res.writeHead(409, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({
+              error: 'Cannot remove last account',
+              message: error.message
+            }));
+            return;
+          }
           this.sendServerError(res, 'Failed to remove account', error);
         }
         return;

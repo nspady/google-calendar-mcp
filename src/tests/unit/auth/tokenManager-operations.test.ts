@@ -168,6 +168,106 @@ describe('TokenManager - removeAccount', () => {
     expect(tempPath).toMatch(/^\/mock\/path\/tokens\.json\.tmp-/);
     expect(mockedFs.rename).toHaveBeenCalledWith(tempPath, '/mock/path/tokens.json');
   });
+
+  it('should refuse to remove the last account when preventLastAccount is true', async () => {
+    const existingTokens = {
+      work: { access_token: 'work-token', refresh_token: 'work-refresh' }
+    };
+
+    mockedFs.readFile.mockResolvedValue(JSON.stringify(existingTokens));
+
+    await expect(tokenManager.removeAccount('work', { preventLastAccount: true }))
+      .rejects.toThrow('Cannot remove the last authenticated account');
+
+    expect(mockedFs.unlink).not.toHaveBeenCalled();
+    expect(mockedFs.writeFile).not.toHaveBeenCalled();
+  });
+
+  it('should allow removing a non-last account when preventLastAccount is true', async () => {
+    const existingTokens = {
+      work: { access_token: 'work-token', refresh_token: 'work-refresh' },
+      personal: { access_token: 'personal-token', refresh_token: 'personal-refresh' }
+    };
+
+    mockedFs.readFile.mockResolvedValue(JSON.stringify(existingTokens));
+    mockedFs.writeFile.mockResolvedValue(undefined);
+
+    await tokenManager.removeAccount('work', { preventLastAccount: true });
+
+    expect(mockedFs.unlink).not.toHaveBeenCalled();
+    const writtenData = JSON.parse(mockedFs.writeFile.mock.calls[0][1]);
+    expect(writtenData.work).toBeUndefined();
+    expect(writtenData.personal).toBeDefined();
+  });
+
+  it('should clear shared oauth2Client credentials when removing the account saved to it', async () => {
+    const existingTokens = {
+      work: { access_token: 'work-token', refresh_token: 'work-refresh' },
+      personal: { access_token: 'personal-token', refresh_token: 'personal-refresh' }
+    };
+
+    mockedFs.readFile.mockResolvedValue(JSON.stringify(existingTokens));
+    mockedFs.writeFile.mockResolvedValue(undefined);
+
+    tokenManager.setAccountMode('work');
+    await tokenManager.saveTokens({ access_token: 'work-new-token', refresh_token: 'work-new-refresh' });
+    tokenManager.setAccountMode('normal');
+
+    expect(mockOAuth2Client.credentials.access_token).toBe('work-new-token');
+
+    await tokenManager.removeAccount('work', { preventLastAccount: true });
+
+    expect(mockOAuth2Client.credentials).toEqual({});
+  });
+
+  it('should clear shared oauth2Client credentials when they match the removed account tokens', async () => {
+    const existingTokens = {
+      work: { access_token: 'work-token', refresh_token: 'work-refresh' },
+      personal: { access_token: 'personal-token', refresh_token: 'personal-refresh' }
+    };
+
+    mockedFs.readFile.mockResolvedValue(JSON.stringify(existingTokens));
+    mockedFs.writeFile.mockResolvedValue(undefined);
+    mockOAuth2Client.setCredentials({ access_token: 'work-token', refresh_token: 'work-refresh' });
+
+    await tokenManager.removeAccount('work', { preventLastAccount: true });
+
+    expect(mockOAuth2Client.credentials).toEqual({});
+  });
+
+  it('should preserve shared oauth2Client credentials when removing a different account', async () => {
+    const existingTokens = {
+      work: { access_token: 'work-token', refresh_token: 'work-refresh' },
+      personal: { access_token: 'personal-token', refresh_token: 'personal-refresh' }
+    };
+
+    mockedFs.readFile.mockResolvedValue(JSON.stringify(existingTokens));
+    mockedFs.writeFile.mockResolvedValue(undefined);
+
+    tokenManager.setAccountMode('personal');
+    await tokenManager.saveTokens({ access_token: 'personal-token', refresh_token: 'personal-refresh' });
+    tokenManager.setAccountMode('normal');
+
+    await tokenManager.removeAccount('work', { preventLastAccount: true });
+
+    expect(mockOAuth2Client.credentials.access_token).toBe('personal-token');
+    expect(mockOAuth2Client.credentials.refresh_token).toBe('personal-refresh');
+  });
+
+  it('should preserve shared oauth2Client credentials when last-account removal is refused', async () => {
+    const existingTokens = {
+      work: { access_token: 'work-token', refresh_token: 'work-refresh' }
+    };
+
+    mockedFs.readFile.mockResolvedValue(JSON.stringify(existingTokens));
+    tokenManager.setAccountMode('work');
+    await tokenManager.saveTokens({ access_token: 'work-token', refresh_token: 'work-refresh' });
+
+    await expect(tokenManager.removeAccount('work', { preventLastAccount: true }))
+      .rejects.toThrow('Cannot remove the last authenticated account');
+
+    expect(mockOAuth2Client.credentials.access_token).toBe('work-token');
+  });
 });
 
 describe('TokenManager - listAvailableAccounts', () => {
