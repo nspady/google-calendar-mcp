@@ -168,6 +168,37 @@ describe('TokenManager - removeAccount', () => {
     expect(tempPath).toMatch(/^\/mock\/path\/tokens\.json\.tmp-/);
     expect(mockedFs.rename).toHaveBeenCalledWith(tempPath, '/mock/path/tokens.json');
   });
+
+  it('should refuse to remove the last account when preventLastAccount is true', async () => {
+    const existingTokens = {
+      work: { access_token: 'work-token', refresh_token: 'work-refresh' }
+    };
+
+    mockedFs.readFile.mockResolvedValue(JSON.stringify(existingTokens));
+
+    await expect(tokenManager.removeAccount('work', { preventLastAccount: true }))
+      .rejects.toThrow('Cannot remove the last authenticated account');
+
+    expect(mockedFs.unlink).not.toHaveBeenCalled();
+    expect(mockedFs.writeFile).not.toHaveBeenCalled();
+  });
+
+  it('should allow removing a non-last account when preventLastAccount is true', async () => {
+    const existingTokens = {
+      work: { access_token: 'work-token', refresh_token: 'work-refresh' },
+      personal: { access_token: 'personal-token', refresh_token: 'personal-refresh' }
+    };
+
+    mockedFs.readFile.mockResolvedValue(JSON.stringify(existingTokens));
+    mockedFs.writeFile.mockResolvedValue(undefined);
+
+    await tokenManager.removeAccount('work', { preventLastAccount: true });
+
+    expect(mockedFs.unlink).not.toHaveBeenCalled();
+    const writtenData = JSON.parse(mockedFs.writeFile.mock.calls[0][1]);
+    expect(writtenData.work).toBeUndefined();
+    expect(writtenData.personal).toBeDefined();
+  });
 });
 
 describe('TokenManager - listAvailableAccounts', () => {

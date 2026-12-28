@@ -94,6 +94,7 @@ vi.mock('google-auth-library', () => ({
 
 import { HttpTransportHandler } from '../../../transports/http.js';
 import { StdioTransportHandler } from '../../../transports/stdio.js';
+import { AccountNotFoundError, LastAccountRemovalError } from '../../../auth/tokenManager.js';
 
 function createMockResponse() {
   const res = new EventEmitter() as any;
@@ -142,7 +143,14 @@ async function invokeHandler(req: any, res: any): Promise<void> {
 }
 
 function makeTokenManager() {
-  return { listAccounts: vi.fn(), getAccountMode: vi.fn(), setAccountMode: vi.fn(), clearTokens: vi.fn(), saveTokens: vi.fn() } as any;
+  return {
+    listAccounts: vi.fn(),
+    getAccountMode: vi.fn(),
+    setAccountMode: vi.fn(),
+    clearTokens: vi.fn(),
+    saveTokens: vi.fn(),
+    removeAccount: vi.fn()
+  } as any;
 }
 
 function makeInitializeBody() {
@@ -333,6 +341,79 @@ describe('Transport Handlers', () => {
     expect(res.statusCode).toBe(400);
     expect(JSON.parse(res.body).error).toBe('Invalid account ID');
     expect(tokenManager.clearTokens).not.toHaveBeenCalled();
+    expect(tokenManager.removeAccount).not.toHaveBeenCalled();
+  });
+
+  it('removes a non-last account on DELETE with lowercase normalization and without clearTokens', async () => {
+    const server = { connect: vi.fn(async () => undefined) } as any;
+    const tokenManager = makeTokenManager();
+    tokenManager.removeAccount.mockResolvedValueOnce(undefined);
+    const handler = new HttpTransportHandler(() => server, {}, tokenManager);
+    await handler.connect();
+
+    const req = createMockRequest({
+      method: 'DELETE',
+      url: '/api/accounts/WORK',
+      headers: { origin: 'http://localhost', accept: 'application/json' }
+    });
+    const res = createMockResponse();
+
+    await invokeHandler(req, res);
+
+    expect(res.statusCode).toBe(200);
+    expect(JSON.parse(res.body)).toEqual({
+      success: true,
+      accountId: 'work',
+      message: 'Account removed successfully'
+    });
+    expect(tokenManager.removeAccount).toHaveBeenCalledWith('work', { preventLastAccount: true });
+    expect(tokenManager.setAccountMode).not.toHaveBeenCalled();
+    expect(tokenManager.clearTokens).not.toHaveBeenCalled();
+    expect(state.clearCache).toHaveBeenCalledTimes(1);
+  });
+
+  it('returns 404 on DELETE when account does not exist', async () => {
+    const server = { connect: vi.fn(async () => undefined) } as any;
+    const tokenManager = makeTokenManager();
+    tokenManager.removeAccount.mockRejectedValueOnce(new AccountNotFoundError('missing'));
+    const handler = new HttpTransportHandler(() => server, {}, tokenManager);
+    await handler.connect();
+
+    const req = createMockRequest({
+      method: 'DELETE',
+      url: '/api/accounts/missing',
+      headers: { origin: 'http://localhost', accept: 'application/json' }
+    });
+    const res = createMockResponse();
+
+    await invokeHandler(req, res);
+
+    expect(res.statusCode).toBe(404);
+    expect(JSON.parse(res.body).error).toBe('Account not found');
+    expect(state.clearCache).not.toHaveBeenCalled();
+  });
+
+  it('returns 409 on DELETE when attempting to remove the last account', async () => {
+    const server = { connect: vi.fn(async () => undefined) } as any;
+    const tokenManager = makeTokenManager();
+    tokenManager.removeAccount.mockRejectedValueOnce(new LastAccountRemovalError());
+    const handler = new HttpTransportHandler(() => server, {}, tokenManager);
+    await handler.connect();
+
+    const req = createMockRequest({
+      method: 'DELETE',
+      url: '/api/accounts/personal',
+      headers: { origin: 'http://localhost', accept: 'application/json' }
+    });
+    const res = createMockResponse();
+
+    await invokeHandler(req, res);
+
+    expect(res.statusCode).toBe(409);
+    const body = JSON.parse(res.body);
+    expect(body.error).toBe('Cannot remove last account');
+    expect(body.message).toContain('Cannot remove the last authenticated account');
+    expect(state.clearCache).not.toHaveBeenCalled();
   });
 
   it('creates OAuth URL for POST /api/accounts', async () => {

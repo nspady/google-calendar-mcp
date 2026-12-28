@@ -64,6 +64,22 @@ export class TokenFileCorruptError extends Error {
   }
 }
 
+export class AccountNotFoundError extends Error {
+  constructor(accountId: string) {
+    super(`Account "${accountId}" not found`);
+    this.name = 'AccountNotFoundError';
+  }
+}
+
+export class LastAccountRemovalError extends Error {
+  constructor() {
+    super(
+      'Cannot remove the last authenticated account. Connect another account first, then remove this one.'
+    );
+    this.name = 'LastAccountRemovalError';
+  }
+}
+
 // Interface for multi-account token storage
 // Now supports arbitrary account IDs
 interface MultiAccountTokens {
@@ -494,16 +510,25 @@ export class TokenManager {
   /**
    * Remove a specific account's tokens from storage.
    * @param accountId - The account ID to remove
-   * @throws Error if account doesn't exist or removal fails
+   * @param options - Optional removal guards (e.g. prevent removing the last account)
+   * @throws AccountNotFoundError if account doesn't exist
+   * @throws LastAccountRemovalError if preventLastAccount is true and only one account remains
    */
-  async removeAccount(accountId: string): Promise<void> {
+  async removeAccount(
+    accountId: string,
+    options?: { preventLastAccount?: boolean }
+  ): Promise<void> {
     const normalizedId = accountId.toLowerCase();
 
     await this.enqueueTokenWrite(async () => {
       const multiAccountTokens = await this.loadMultiAccountTokens();
 
       if (!multiAccountTokens[normalizedId]) {
-        throw new Error(`Account "${normalizedId}" not found`);
+        throw new AccountNotFoundError(normalizedId);
+      }
+
+      if (options?.preventLastAccount && Object.keys(multiAccountTokens).length === 1) {
+        throw new LastAccountRemovalError();
       }
 
       delete multiAccountTokens[normalizedId];
